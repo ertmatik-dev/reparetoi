@@ -1,13 +1,41 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
-void main() => runApp(const App());
+// Copie l’adresse affichée dans Firebase, Realtime Database.
+const databaseUrl = 'COLLE_ICI_L_ADRESSE_DE_LA_BASE';
+
+bool firebaseOk = false;
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await Firebase.initializeApp(
+      options: const FirebaseOptions(
+        apiKey: 'AIzaSyDBvOIl6iKlwwSz3bHej1-3K4vKfIOE1Lw',
+        authDomain: 'reparetoi-50576.firebaseapp.com',
+        projectId: 'reparetoi-50576',
+        storageBucket: 'reparetoi-50576.firebasestorage.app',
+        messagingSenderId: '534612532913',
+        appId: '1:534612532913:web:3db0115d6ec8cbf20d4c90',
+        databaseURL: databaseUrl,
+      ),
+    );
+    firebaseOk = databaseUrl.startsWith('https://');
+    if (firebaseOk) compter();
+  } catch (e) {
+    debugPrint('Firebase : $e');
+  }
+  runApp(const App());
+}
 
 const services = {
   'Internet / Wi-Fi': Icons.wifi,
@@ -60,6 +88,7 @@ class Accueil extends StatelessWidget {
   const Accueil({super.key});
   @override
   Widget build(BuildContext context) => Page('RépareToi.ca', [
+        const BandeauTech(),
         const Text('De quoi as-tu besoin ?',
             textAlign: TextAlign.center, style: TextStyle(fontSize: 20)),
         const SizedBox(height: 16),
@@ -82,6 +111,10 @@ class Accueil extends StatelessWidget {
         FilledButton.tonal(
           onPressed: () => aller(context, const Joindre()),
           child: const Text('Nous joindre'),
+        ),
+        TextButton(
+          onPressed: () => aller(context, const EspaceTech()),
+          child: const Text('Espace technicien'),
         ),
         TextButton(
           onPressed: () => aller(context, const Confidentialite()),
@@ -914,7 +947,7 @@ class Confidentialite extends StatelessWidget {
             'Responsable des renseignements personnels : $responsable, $courriel.\n\n'
             'Ce que nous recueillons : ton nom, ton courriel ou téléphone, la description du problème et les solutions consultées, seulement quand tu envoies une demande.\n\n'
             'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
-            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare sert au test de vitesse et reçoit alors ton adresse IP. Ces renseignements peuvent être traités hors du Québec.\n\n'
+            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare sert au test de vitesse et reçoit alors ton adresse IP. Google Firebase compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
             'Tes droits : tu peux demander l’accès, la correction ou la suppression de tes renseignements à $courriel. Tu peux aussi porter plainte à la Commission d’accès à l’information du Québec.\n\n'
@@ -924,4 +957,157 @@ class Confidentialite extends StatelessWidget {
             'Fumée ou feu : sors et compose le 911.\n'
             'Ne donne jamais un mot de passe ou un code de vérification.'),
       ]);
+}
+
+DatabaseReference base(String chemin) => FirebaseDatabase.instance.ref(chemin);
+
+Future<void> compter() async {
+  try {
+    final auth = FirebaseAuth.instance;
+    await auth.authStateChanges().first;
+    if (auth.currentUser == null) await auth.signInAnonymously();
+    base('.info/connected').onValue.listen((e) async {
+      if (e.snapshot.value != true) return;
+      final moi = base('presence').push();
+      await moi.onDisconnect().remove();
+      await moi.set(auth.currentUser?.uid);
+    });
+    await base('visites').set(ServerValue.increment(1));
+  } catch (e) {
+    debugPrint('Statistiques : $e');
+  }
+}
+
+class BandeauTech extends StatelessWidget {
+  const BandeauTech({super.key});
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: base('techs').onValue,
+      builder: (context, snap) {
+        if (!snap.hasData) return const SizedBox.shrink();
+        final dispo = snap.data!.snapshot.children.isNotEmpty;
+        return ListTile(
+          leading: Icon(Icons.circle,
+              color: dispo ? Colors.green : Colors.grey),
+          title: Text(dispo
+              ? 'Technicien disponible'
+              : 'Laisse ta demande, nous répondrons plus tard'),
+        );
+      },
+    );
+  }
+}
+
+class Compteur extends StatelessWidget {
+  final String titre, chemin;
+  const Compteur(this.titre, this.chemin, {super.key});
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+        stream: base(chemin).onValue,
+        builder: (context, snap) {
+          final d = snap.data?.snapshot;
+          final valeur = snap.hasError
+              ? 'accès refusé'
+              : d == null
+                  ? '…'
+                  : chemin == 'visites'
+                      ? '${d.value ?? 0}'
+                      : '${d.children.length}';
+          return Card(
+              child: ListTile(title: Text(titre), trailing: Text(valeur)));
+        },
+      );
+}
+
+class EspaceTech extends StatefulWidget {
+  const EspaceTech({super.key});
+  @override
+  State<EspaceTech> createState() => _EspaceTechState();
+}
+
+class _EspaceTechState extends State<EspaceTech> {
+  final email = TextEditingController();
+  final passe = TextEditingController();
+  String erreur = '';
+
+  @override
+  void dispose() {
+    email.dispose();
+    passe.dispose();
+    super.dispose();
+  }
+
+  Future<void> essayer(Future<void> Function() action) async {
+    try {
+      await action();
+      if (mounted) setState(() => erreur = '');
+    } catch (_) {
+      if (mounted) setState(() => erreur = 'L’opération a échoué.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) {
+      return const Page(
+          'Espace technicien', [Text('Statut non configuré.')]);
+    }
+    return StreamBuilder(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, snap) {
+        final u = FirebaseAuth.instance.currentUser;
+        if (u == null || u.isAnonymous) {
+          return Page('Espace technicien', [
+            TextField(
+                controller: email,
+                decoration: const InputDecoration(labelText: 'Courriel')),
+            TextField(
+                controller: passe,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Mot de passe')),
+            Text(erreur),
+            FilledButton(
+              onPressed: () => essayer(() => FirebaseAuth.instance
+                  .signInWithEmailAndPassword(
+                      email: email.text.trim(), password: passe.text)),
+              child: const Text('Se connecter'),
+            ),
+          ]);
+        }
+        final statut = base('techs/${u.uid}');
+        return Page('Espace technicien', [
+          SelectableText('Ton identifiant (UID) : ${u.uid}'),
+          StreamBuilder(
+            stream: statut.onValue,
+            builder: (context, s) => SwitchListTile(
+              title: const Text('Je suis disponible'),
+              value: s.data?.snapshot.value == true,
+              onChanged: (v) => essayer(() async {
+                if (v) {
+                  await statut.onDisconnect().remove();
+                  await statut.set(true);
+                } else {
+                  await statut.remove();
+                }
+              }),
+            ),
+          ),
+          Text(erreur),
+          const Compteur('Visites', 'visites'),
+          const Compteur('En ligne (onglets ouverts)', 'presence'),
+          const Compteur('Techniciens en ligne', 'techs'),
+          TextButton(
+            onPressed: () => essayer(() async {
+              await statut.remove();
+              await FirebaseAuth.instance.signOut();
+              await FirebaseAuth.instance.signInAnonymously();
+            }),
+            child: const Text('Se déconnecter'),
+          ),
+        ]);
+      },
+    );
+  }
 }
