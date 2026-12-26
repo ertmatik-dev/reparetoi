@@ -15,8 +15,11 @@ jobs:
           flutter create --project-name reparetoi --platforms web app
           cp main.dart app/lib/main.dart
           cd app
-          flutter pub add shared_preferences url_launcher http
+          flutter pub add shared_preferences url_launcher http firebase_core firebase_auth firebase_database
           sed -i 's|<title>.*</title>|<title>RépareToi.ca</title>|' web/index.html
+          cat > web/__forms.html <<'EOF'
+          <form name="demande" data-netlify="true" hidden><input name="nom"><input name="email"><input name="telephone"><input name="service"><input name="type"><input name="description"><input name="solutions"></form>
+          EOF
       - name: Compiler
         run: cd app && flutter build web --release
       - uses: actions/upload-artifact@v4
