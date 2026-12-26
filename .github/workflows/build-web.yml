@@ -1,0 +1,25 @@
+name: Creer site web
+on:
+  workflow_dispatch:
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Preparer le projet
+        run: |
+          flutter create --project-name reparetoi --platforms web app
+          cp main.dart app/lib/main.dart
+          cd app
+          flutter pub add shared_preferences
+          sed -i 's|<title>.*</title>|<title>RépareToi.ca</title>|' web/index.html
+      - name: Compiler
+        run: cd app && flutter build web --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reparetoi-web
+          path: app/build/web
