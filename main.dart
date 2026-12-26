@@ -73,18 +73,27 @@ class Accueil extends StatelessWidget {
             for (final s in services.entries) Tuile(s.key, s.value),
             const Tuile('Trucs et astuces', Icons.lightbulb),
             const Tuile('Mes demandes', Icons.history),
+            const Tuile('C’est quoi mon ordi ?', Icons.info),
             const Tuile('Test de vitesse', Icons.network_check),
             const Tuile('Top 10 Windows', Icons.window),
           ],
         ),
         const SizedBox(height: 24),
+        FilledButton.tonal(
+          onPressed: () => aller(context, const Joindre()),
+          child: const Text('Nous joindre'),
+        ),
+        TextButton(
+          onPressed: () => aller(context, const Confidentialite()),
+          child: const Text('Confidentialité et sécurité'),
+        ),
         TextButton(
           onPressed: () => ecrire('Mon avis sur RépareToi.ca',
               'Ce que j’ai aimé :\nCe qui m’a bloqué :\n'),
           child: const Text('Donner mon avis'),
         ),
         const Text(
-          'Données : ton historique reste dans ce navigateur. Si tu écris à RSL Informatique ($courriel), tes renseignements servent à te répondre. Tu peux demander leur suppression à la même adresse.',
+          'Données : ton historique reste dans ce navigateur. Si tu écris à RSL Informatique ($courriel), tes renseignements servent à te répondre. Le formulaire passe par Netlify et le test de vitesse par Cloudflare. Tu peux demander leur suppression à la même adresse.',
           textAlign: TextAlign.center,
         ),
       ]);
@@ -115,7 +124,9 @@ class Tuile extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(22),
           onTap: () => aller(context,
-              nom == 'Test de vitesse'
+              nom == 'C’est quoi mon ordi ?'
+                  ? const MonOrdi()
+                  : nom == 'Test de vitesse'
                   ? const TestVitesse()
                   : nom == 'Mes demandes'
                   ? const MesDemandes()
@@ -427,24 +438,56 @@ class Formulaire extends StatefulWidget {
 
 class _FormulaireState extends State<Formulaire> {
   final nom = TextEditingController();
-  final contact = TextEditingController();
+  final email = TextEditingController();
+  final telephone = TextEditingController();
   final texte = TextEditingController();
-  bool surPlace = false;
+  bool surPlace = false, accord = false, enCours = false, envoye = false;
+  String erreur = '';
 
   @override
   void dispose() {
-    nom.dispose();
-    contact.dispose();
-    texte.dispose();
+    for (final c in [nom, email, telephone, texte]) {
+      c.dispose();
+    }
     super.dispose();
   }
 
-  String corps() => 'Nom : ${nom.text}\n'
-      'Téléphone ou courriel : ${contact.text}\n'
-      'Service : ${widget.service}\n'
-      'Type : ${surPlace ? 'sur place' : 'à distance'}\n'
-      'Description : ${texte.text}\n'
-      'Solutions consultées : ${(essais[widget.service] ?? <String>{}).join(', ')}';
+  Future<void> envoyer() async {
+    if (nom.text.trim().isEmpty ||
+        (!email.text.contains('@') && telephone.text.trim().length < 10) ||
+        texte.text.trim().isEmpty ||
+        !accord) {
+      setState(() => erreur =
+          'Remplis ton nom, un courriel ou un téléphone, la description et coche la case.');
+      return;
+    }
+    setState(() {
+      enCours = true;
+      erreur = '';
+    });
+    try {
+      final r = await http.post(Uri.base.resolve('/__forms.html'), body: {
+        'form-name': 'demande',
+        'nom': nom.text,
+        'email': email.text,
+        'telephone': telephone.text,
+        'service': widget.service,
+        'type': surPlace ? 'sur place' : 'à distance',
+        'description': texte.text,
+        'solutions': (essais[widget.service] ?? <String>{}).join(', '),
+      }).timeout(const Duration(seconds: 20));
+      if (r.statusCode != 200) throw Exception('envoi');
+      await enregistrer(widget.service, 'Demande envoyée', texte.text);
+      if (mounted) setState(() => envoye = true);
+    } catch (_) {
+      if (mounted) {
+        setState(() => erreur =
+            'La demande n’a pas été envoyée. Réessaie ou écris à $courriel.');
+      }
+    } finally {
+      if (mounted) setState(() => enCours = false);
+    }
+  }
 
   Widget champ(TextEditingController c, String titre, [int lignes = 1]) =>
       Padding(
@@ -458,37 +501,45 @@ class _FormulaireState extends State<Formulaire> {
       );
 
   @override
-  Widget build(BuildContext context) => Page('Demander de l’aide', [
-        champ(nom, 'Ton nom'),
-        champ(contact, 'Téléphone ou courriel'),
-        champ(texte, 'Décris ton problème', 4),
-        SwitchListTile(
-          title: const Text('Technicien sur place'),
-          subtitle: Text(surPlace ? 'Visite chez toi' : 'Aide à distance'),
-          value: surPlace,
-          onChanged: (v) => setState(() => surPlace = v),
-        ),
-        const Text(
-            'Un courriel va s’ouvrir : appuie sur Envoyer pour transmettre ta demande. N’écris aucun mot de passe.'),
-        const SizedBox(height: 12),
-        FilledButton(
-          onPressed: () async {
-            await ecrire('Demande RépareToi : ${widget.service}', corps());
-            await enregistrer(widget.service, 'Demande préparée', texte.text);
-          },
-          child: const Text('Préparer mon courriel'),
-        ),
-        TextButton(
-          onPressed: () async {
-            await Clipboard.setData(
-                ClipboardData(text: 'À : $courriel\n${corps()}'));
-            if (!context.mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                content: Text('Demande copiée. Envoie-la à $courriel')));
-          },
-          child: const Text('Rien ne s’ouvre ? Copier ma demande'),
-        ),
-      ]);
+  Widget build(BuildContext context) => Page(
+      'Demander de l’aide',
+      envoye
+          ? [
+              const Icon(Icons.check_circle, size: 80, color: Colors.green),
+              const Text(
+                  'Ta demande est envoyée à RSL Informatique. Nous te contacterons pour fixer un rendez-vous.',
+                  textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () =>
+                    Navigator.popUntil(context, (r) => r.isFirst),
+                child: const Text('Retour à l’accueil'),
+              ),
+            ]
+          : [
+              champ(nom, 'Ton nom'),
+              champ(email, 'Courriel'),
+              champ(telephone, 'Téléphone'),
+              champ(texte, 'Décris ton problème (aucun mot de passe)', 4),
+              SwitchListTile(
+                title: const Text('Technicien sur place'),
+                subtitle:
+                    Text(surPlace ? 'Visite chez toi' : 'Aide à distance'),
+                value: surPlace,
+                onChanged: (v) => setState(() => surPlace = v),
+              ),
+              CheckboxListTile(
+                title: const Text(
+                    'J’accepte que RSL Informatique utilise ces renseignements pour répondre à ma demande.'),
+                value: accord,
+                onChanged: (v) => setState(() => accord = v ?? false),
+              ),
+              Text(erreur, style: const TextStyle(color: Colors.orangeAccent)),
+              FilledButton(
+                onPressed: enCours ? null : envoyer,
+                child: Text(enCours ? 'Envoi…' : 'Envoyer ma demande'),
+              ),
+            ]);
 }
 
 class Cartouche extends StatefulWidget {
@@ -803,5 +854,74 @@ class _TestVitesseState extends State<TestVitesse> {
           onPressed: enCours ? null : tester,
           child: const Text('Lancer le test'),
         ),
+      ]);
+}
+
+class MonOrdi extends StatelessWidget {
+  const MonOrdi({super.key});
+  @override
+  Widget build(BuildContext context) => Page('C’est quoi mon ordi ?', [
+        const Text('Sur un ordinateur Windows :\n\n'
+            '1. Processeur et mémoire : Paramètres, Système, Informations système (À propos).\n\n'
+            '2. Espace libre : Paramètres, Système, Stockage.\n\n'
+            '3. Type de disque (SSD ou HDD) : Ctrl + Maj + Échap, Performance, Disque.'),
+        const SizedBox(height: 16),
+        OutlinedButton(
+          onPressed: () =>
+              aller(context, const Formulaire('C’est quoi mon ordi ?')),
+          child: const Text('Demander de l’aide'),
+        ),
+      ]);
+}
+
+// À REMPLIR avant la mise en ligne publique.
+const facebookRsl =
+    'https://www.facebook.com/profile.php?id=61583045793534';
+const territoire = '[à compléter]';
+const delai = '[à compléter]';
+const responsable = '[à compléter]';
+const conservation = '[à compléter]';
+
+class Joindre extends StatelessWidget {
+  const Joindre({super.key});
+  @override
+  Widget build(BuildContext context) => Page('Nous joindre', [
+        const Text('RSL Informatique, commercial et résidentiel\n'
+            'Service sur rendez-vous : support à distance, installation sur place et formation.\n\n'
+            'Courriel : $courriel\n'
+            'Territoire : $territoire\n'
+            'Délai de réponse : $delai'),
+        const SizedBox(height: 16),
+        FilledButton.tonalIcon(
+          icon: const Icon(Icons.facebook),
+          label: const Text('Nous écrire sur Facebook'),
+          onPressed: () => launchUrl(Uri.parse(facebookRsl),
+              mode: LaunchMode.externalApplication),
+        ),
+        const SizedBox(height: 8),
+        FilledButton(
+          onPressed: () => aller(context, const Formulaire('Question générale')),
+          child: const Text('Demander de l’aide'),
+        ),
+      ]);
+}
+
+class Confidentialite extends StatelessWidget {
+  const Confidentialite({super.key});
+  @override
+  Widget build(BuildContext context) => Page('Confidentialité et sécurité', [
+        const Text('POLITIQUE DE CONFIDENTIALITÉ\n\n'
+            'Responsable des renseignements personnels : $responsable, $courriel.\n\n'
+            'Ce que nous recueillons : ton nom, ton courriel ou téléphone, la description du problème et les solutions consultées, seulement quand tu envoies une demande.\n\n'
+            'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
+            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare sert au test de vitesse et reçoit alors ton adresse IP. Ces renseignements peuvent être traités hors du Québec.\n\n'
+            'Conservation : $conservation.\n\n'
+            'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
+            'Tes droits : tu peux demander l’accès, la correction ou la suppression de tes renseignements à $courriel. Tu peux aussi porter plainte à la Commission d’accès à l’information du Québec.\n\n'
+            'SÉCURITÉ\n\n'
+            'Les guides sont des conseils généraux. Sauvegarde tes fichiers avant une réparation.\n'
+            'Odeur de brûlé ou batterie gonflée : arrête, débranche seulement si c’est sans danger et appelle un technicien.\n'
+            'Fumée ou feu : sors et compose le 911.\n'
+            'Ne donne jamais un mot de passe ou un code de vérification.'),
       ]);
 }
