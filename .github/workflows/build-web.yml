@@ -15,7 +15,7 @@ jobs:
           flutter create --project-name reparetoi --platforms web app
           cp main.dart app/lib/main.dart
           cd app
-          flutter pub add shared_preferences
+          flutter pub add shared_preferences url_launcher http
           sed -i 's|<title>.*</title>|<title>RépareToi.ca</title>|' web/index.html
       - name: Compiler
         run: cd app && flutter build web --release
