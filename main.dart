@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 
 void main() => runApp(const App());
 
@@ -14,25 +17,6 @@ const services = {
   'Installation': Icons.settings_input_component,
   'Formation': Icons.school,
 };
-
-class Tech {
-  final String nom;
-  final double km, note;
-  final int tarif; // $ de l'heure, exemple fictif
-  const Tech(this.nom, this.km, this.note, this.tarif);
-}
-
-const techs = [
-  Tech('Alex (fictif)', 2.4, 4.9, 85),
-  Tech('Sam (fictif)', 5.1, 4.7, 75),
-  Tech('Dominique (fictif)', 8.0, 4.8, 80),
-];
-
-class Demande {
-  final String service, description;
-  final bool surPlace;
-  const Demande(this.service, this.description, this.surPlace);
-}
 
 void aller(BuildContext context, Widget page) =>
     Navigator.push(context, MaterialPageRoute(builder: (_) => page));
@@ -62,8 +46,13 @@ class Page extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(titre)),
         body: SafeArea(
+            child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 800),
             child: ListView(
-                padding: const EdgeInsets.all(16), children: enfants)),
+                padding: const EdgeInsets.all(16), children: enfants),
+          ),
+        )),
       );
 }
 
@@ -84,8 +73,19 @@ class Accueil extends StatelessWidget {
             for (final s in services.entries) Tuile(s.key, s.value),
             const Tuile('Trucs et astuces', Icons.lightbulb),
             const Tuile('Mes demandes', Icons.history),
+            const Tuile('Test de vitesse', Icons.network_check),
             const Tuile('Top 10 Windows', Icons.window),
           ],
+        ),
+        const SizedBox(height: 24),
+        TextButton(
+          onPressed: () => ecrire('Mon avis sur RépareToi.ca',
+              'Ce que j’ai aimé :\nCe qui m’a bloqué :\n'),
+          child: const Text('Donner mon avis'),
+        ),
+        const Text(
+          'Données : ton historique reste dans ce navigateur. Si tu écris à RSL Informatique ($courriel), tes renseignements servent à te répondre. Tu peux demander leur suppression à la même adresse.',
+          textAlign: TextAlign.center,
         ),
       ]);
 }
@@ -115,7 +115,9 @@ class Tuile extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(22),
           onTap: () => aller(context,
-              nom == 'Mes demandes'
+              nom == 'Test de vitesse'
+                  ? const TestVitesse()
+                  : nom == 'Mes demandes'
                   ? const MesDemandes()
                   : nom == 'Trucs et astuces'
                   ? const Astuces()
@@ -374,6 +376,10 @@ class Solutions extends StatelessWidget {
                 if (x.lien != null) ...[
                   const SizedBox(height: 8),
                   SelectableText(x.lien!),
+                  FilledButton.tonal(
+                    onPressed: () => launchUrl(Uri.parse(x.lien!)),
+                    child: const Text('Ouvrir le site'),
+                  ),
                   TextButton.icon(
                     icon: const Icon(Icons.copy),
                     label: const Text('Copier le lien'),
@@ -406,6 +412,12 @@ class Solutions extends StatelessWidget {
       ]);
 }
 
+const courriel = 'service@rslinformatique.ca';
+
+Future<void> ecrire(String sujet, String corps) => launchUrl(Uri.parse(
+    'mailto:$courriel?subject=${Uri.encodeComponent(sujet)}'
+    '&body=${Uri.encodeComponent(corps)}'));
+
 class Formulaire extends StatefulWidget {
   final String service;
   const Formulaire(this.service, {super.key});
@@ -414,118 +426,69 @@ class Formulaire extends StatefulWidget {
 }
 
 class _FormulaireState extends State<Formulaire> {
+  final nom = TextEditingController();
+  final contact = TextEditingController();
   final texte = TextEditingController();
   bool surPlace = false;
 
   @override
   void dispose() {
+    nom.dispose();
+    contact.dispose();
     texte.dispose();
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) => Page(widget.service, [
-        TextField(
-          controller: texte,
-          maxLines: 4,
-          decoration: const InputDecoration(
-              labelText: 'Décris ton problème', border: OutlineInputBorder()),
+  String corps() => 'Nom : ${nom.text}\n'
+      'Téléphone ou courriel : ${contact.text}\n'
+      'Service : ${widget.service}\n'
+      'Type : ${surPlace ? 'sur place' : 'à distance'}\n'
+      'Description : ${texte.text}\n'
+      'Solutions consultées : ${(essais[widget.service] ?? <String>{}).join(', ')}';
+
+  Widget champ(TextEditingController c, String titre, [int lignes = 1]) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+          controller: c,
+          maxLines: lignes,
+          decoration: InputDecoration(
+              labelText: titre, border: const OutlineInputBorder()),
         ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Page('Demander de l’aide', [
+        champ(nom, 'Ton nom'),
+        champ(contact, 'Téléphone ou courriel'),
+        champ(texte, 'Décris ton problème', 4),
         SwitchListTile(
           title: const Text('Technicien sur place'),
           subtitle: Text(surPlace ? 'Visite chez toi' : 'Aide à distance'),
           value: surPlace,
           onChanged: (v) => setState(() => surPlace = v),
         ),
+        const Text(
+            'Un courriel va s’ouvrir : appuie sur Envoyer pour transmettre ta demande. N’écris aucun mot de passe.'),
+        const SizedBox(height: 12),
         FilledButton(
-          onPressed: () => aller(context,
-              Choix(Demande(widget.service, texte.text, surPlace))),
-          child: const Text('Voir les techniciens'),
-        ),
-      ]);
-}
-
-class Choix extends StatelessWidget {
-  final Demande demande;
-  const Choix(this.demande, {super.key});
-  @override
-  Widget build(BuildContext context) => Page('Techniciens proches', [
-        for (final t in techs)
-          Card(
-            child: ListTile(
-              leading: CircleAvatar(child: Text(t.nom[0])),
-              title: Text(t.nom),
-              subtitle:
-                  Text('${t.km} km, note ${t.note}, ${t.tarif} \$ / heure'),
-              onTap: () => aller(context, Confirmation(demande, t)),
-            ),
-          ),
-      ]);
-}
-
-class Confirmation extends StatelessWidget {
-  final Demande demande;
-  final Tech tech;
-  const Confirmation(this.demande, this.tech, {super.key});
-  @override
-  Widget build(BuildContext context) => Page('Confirmer', [
-        Text('Service : ${demande.service}'),
-        Text('Type : ${demande.surPlace ? 'sur place' : 'à distance'}'),
-        Text('Description : ${demande.description}'),
-        Text('Technicien : ${tech.nom}'),
-        Text('Estimation pour 1 heure : ${tech.tarif} \$ plus taxes'),
-        const SizedBox(height: 16),
-        FilledButton(
-          onPressed: () {
-            enregistrer(demande.service, 'Envoyé à un technicien',
-                demande.description);
-            aller(context, Suivi(demande, tech));
+          onPressed: () async {
+            await ecrire('Demande RépareToi : ${widget.service}', corps());
+            await enregistrer(widget.service, 'Demande préparée', texte.text);
           },
-          child: const Text('Envoyer la demande'),
+          child: const Text('Préparer mon courriel'),
+        ),
+        TextButton(
+          onPressed: () async {
+            await Clipboard.setData(
+                ClipboardData(text: 'À : $courriel\n${corps()}'));
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                content: Text('Demande copiée. Envoie-la à $courriel')));
+          },
+          child: const Text('Rien ne s’ouvre ? Copier ma demande'),
         ),
       ]);
-}
-
-class Suivi extends StatefulWidget {
-  final Demande demande;
-  final Tech tech;
-  const Suivi(this.demande, this.tech, {super.key});
-  @override
-  State<Suivi> createState() => _SuiviState();
-}
-
-class _SuiviState extends State<Suivi> {
-  int etape = 0;
-
-  @override
-  Widget build(BuildContext context) {
-    final etapes = [
-      'Demande envoyée',
-      'Acceptée par ${widget.tech.nom}',
-      widget.demande.surPlace ? 'Technicien en route' : 'Connexion à distance',
-      'Terminé',
-    ];
-    return Page('Suivi', [
-      for (var i = 0; i < etapes.length; i++)
-        ListTile(
-          leading: Icon(
-              i <= etape ? Icons.check_circle : Icons.radio_button_unchecked),
-          title: Text(etapes[i]),
-        ),
-      FilledButton(
-        onPressed: () {
-          if (etape < etapes.length - 1) {
-            setState(() => etape++);
-          } else {
-            Navigator.popUntil(context, (r) => r.isFirst);
-          }
-        },
-        child: Text(etape < etapes.length - 1
-            ? 'Simuler l’étape suivante'
-            : 'Retour à l’accueil'),
-      ),
-    ]);
-  }
 }
 
 class Cartouche extends StatefulWidget {
@@ -586,7 +549,8 @@ class _CartoucheState extends State<Cartouche> {
           Card(
             child: ListTile(
               title: Text(l.key),
-              subtitle: SelectableText(l.value),
+              subtitle: const Text('Toucher pour ouvrir'),
+              onTap: () => launchUrl(Uri.parse(l.value)),
               trailing: IconButton(
                 icon: const Icon(Icons.copy),
                 tooltip: 'Copier le lien',
@@ -759,6 +723,85 @@ class _MesDemandesState extends State<MesDemandes> {
               ),
             ]);
           },
+        ),
+      ]);
+}
+
+class TestVitesse extends StatefulWidget {
+  const TestVitesse({super.key});
+  @override
+  State<TestVitesse> createState() => _TestVitesseState();
+}
+
+class _TestVitesseState extends State<TestVitesse> {
+  String resultat = '';
+  bool enCours = false;
+
+  double mbps(int octets, Stopwatch t) =>
+      octets * 8 / t.elapsedMicroseconds;
+
+  Future<void> tester() async {
+    setState(() {
+      enCours = true;
+      resultat = '';
+    });
+    final client = http.Client();
+    try {
+      const base = 'https://speed.cloudflare.com';
+      const limite = Duration(seconds: 60);
+
+      var t = Stopwatch()..start();
+      await client.get(Uri.parse('$base/__down?bytes=0')).timeout(limite);
+      final delai = t.elapsedMilliseconds;
+
+      t = Stopwatch()..start();
+      final r = await client
+          .get(Uri.parse('$base/__down?bytes=10000000'))
+          .timeout(limite);
+      t.stop();
+      if (r.statusCode != 200) throw Exception('réception');
+      final reception = mbps(r.bodyBytes.length, t);
+
+      t = Stopwatch()..start();
+      final e = await client
+          .post(Uri.parse('$base/__up'),
+              headers: {'content-type': 'text/plain'},
+              body: Uint8List(2000000))
+          .timeout(limite);
+      t.stop();
+      if (e.statusCode != 200) throw Exception('envoi');
+
+      if (!mounted) return;
+      setState(() => resultat =
+          'Téléchargement : ${reception.toStringAsFixed(1)} Mb/s\n'
+          'Envoi : ${mbps(2000000, t).toStringAsFixed(1)} Mb/s\n'
+          'Temps de réponse : environ $delai ms');
+    } catch (_) {
+      if (mounted) {
+        setState(() => resultat =
+            'Le test a échoué. Vérifie ta connexion et réessaie.');
+      }
+    } finally {
+      client.close();
+      if (mounted) setState(() => enCours = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Test de vitesse', [
+        const Icon(Icons.speed, size: 100, color: Color(0xFF00E5FF)),
+        if (enCours) const LinearProgressIndicator(),
+        Text(resultat,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.headlineSmall),
+        const SizedBox(height: 16),
+        const Text(
+            'Le test utilise environ 12 Mo. Ils peuvent compter dans ton forfait de données.',
+            textAlign: TextAlign.center),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: enCours ? null : tester,
+          child: const Text('Lancer le test'),
         ),
       ]);
 }
