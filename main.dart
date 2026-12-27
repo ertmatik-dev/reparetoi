@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -57,6 +58,10 @@ class App extends StatelessWidget {
   const App({super.key});
   @override
   Widget build(BuildContext context) => MaterialApp(
+        builder: (context, child) => ValueListenableBuilder<bool>(
+          valueListenable: bloque,
+          builder: (context, b, _) => b ? const EcranBloque() : child!,
+        ),
         title: 'RépareToi',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
@@ -1195,8 +1200,17 @@ Future<void> compter() async {
     await auth.authStateChanges().first;
     if (auth.currentUser == null) await auth.signInAnonymously();
     DatabaseReference? ici;
+    StreamSubscription<DatabaseEvent>? acces;
     auth.authStateChanges().listen((u) {
       if (u != null) ici?.set(u.uid).catchError((_) {});
+      acces?.cancel();
+      bloque.value = false;
+      if (u != null && !u.isAnonymous) {
+        noterConnexion(u.uid);
+        acces = base('users/${u.uid}/actif').onValue.listen(
+            (e) => bloque.value = e.snapshot.value == false,
+            onError: (_) {});
+      }
     });
     base('.info/connected').onValue.listen((e) async {
       if (e.snapshot.value != true) return;
@@ -1204,6 +1218,8 @@ Future<void> compter() async {
       ici = moi;
       await moi.onDisconnect().remove();
       await moi.set(auth.currentUser?.uid);
+      final u = auth.currentUser;
+      if (u != null && !u.isAnonymous) await noterConnexion(u.uid);
     });
     await base('visites').set(ServerValue.increment(1));
   } catch (e) {
@@ -1595,6 +1611,7 @@ class PanelAdmin extends StatelessWidget {
   const PanelAdmin({super.key});
   @override
   Widget build(BuildContext context) => Page('Panneau admin', [
+        option(context, Icons.people, 'Utilisateurs', const Utilisateurs()),
         option(context, Icons.campaign, 'Bannière « À savoir »',
             const AnnonceAdmin()),
         option(context, Icons.chat, 'Messages en direct',
@@ -1606,6 +1623,36 @@ class PanelAdmin extends StatelessWidget {
             const Demandes()),
         option(context, Icons.engineering, 'Candidatures de technicien',
             const Candidatures()),
+      ]);
+}
+
+class Utilisateurs extends StatelessWidget {
+  const Utilisateurs({super.key});
+
+  String quand(Object? v) {
+    if (v is! int) return 'jamais enregistrée';
+    final d = DateTime.fromMillisecondsSinceEpoch(v);
+    String n(int x) => x.toString().padLeft(2, '0');
+    return '${d.year}-${n(d.month)}-${n(d.day)} à ${d.hour} h ${n(d.minute)}';
+  }
+
+  Future<void> changer(
+      BuildContext context, DataSnapshot d, Map<String, Object?> v) async {
+    try {
+      await d.ref.update(v);
+      if (v['actif'] == false || v['role'] == 'client') {
+        await base('techs/${d.key}').remove();
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('La modification a échoué : $e')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Utilisateurs', [
         FilledButton.icon(
           icon: const Icon(Icons.person_add),
           label: const Text('Ajouter un utilisateur'),
@@ -1615,51 +1662,64 @@ class PanelAdmin extends StatelessWidget {
         StreamBuilder(
           stream: base('presence').onValue,
           builder: (context, presence) => StreamBuilder(
-            stream: base('techs').onValue,
-            builder: (context, techs) => StreamBuilder(
-              stream: base('users').onValue,
-              builder: (context, snap) {
-                if (snap.hasError) return const Text('Accès refusé.');
-                if (!snap.hasData) return const LinearProgressIndicator();
-                final enLigne = {
-                  for (final x in presence.data?.snapshot.children ??
-                      const <DataSnapshot>[])
-                    x.value
-                };
-                final dispos = {
-                  for (final x in techs.data?.snapshot.children ??
-                      const <DataSnapshot>[])
-                    x.key
-                };
-                return Column(children: [
-                  for (final d in snap.data!.snapshot.children)
-                    Card(
-                      child: ListTile(
-                        leading: Icon(Icons.circle,
-                            color: enLigne.contains(d.key)
-                                ? Colors.green
-                                : Colors.grey),
-                        title: Text('${d.child('nom').value}'),
-                        subtitle: Text([
-                          '${d.child('email').value}',
-                          d.child('role').value == 'tech'
-                              ? 'Technicien'
-                              : 'Client',
-                          enLigne.contains(d.key) ? 'En ligne' : 'Hors ligne',
-                          if (d.child('role').value == 'tech')
-                            dispos.contains(d.key) ? 'Disponible' : 'Absent',
-                          d.child('actif').value == false
-                              ? 'Compte désactivé'
-                              : 'Compte actif',
-                        ].join(' · ')),
-                        trailing: const Icon(Icons.edit),
-                        onTap: () => showDialog(
-                            context: context, builder: (_) => Fiche(d)),
-                      ),
+            stream: base('users').onValue,
+            builder: (context, snap) {
+              if (snap.hasError) return const Text('Accès refusé.');
+              if (!snap.hasData) return const LinearProgressIndicator();
+              final enLigne = {
+                for (final x in presence.data?.snapshot.children ??
+                    const <DataSnapshot>[])
+                  x.value
+              };
+              return Column(children: [
+                for (final d in snap.data!.snapshot.children)
+                  Card(
+                    key: ValueKey(d.key),
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Column(children: [
+                        ListTile(
+                          leading: Icon(Icons.circle,
+                              color: enLigne.contains(d.key)
+                                  ? Colors.green
+                                  : Colors.grey),
+                          title: Text('${d.child('nom').value}'),
+                          subtitle: Text('${d.child('email').value}\n'
+                              '${enLigne.contains(d.key) ? 'En ligne' : 'Hors ligne'}\n'
+                              'Dernière connexion : ${quand(d.child('derniere').value)}'),
+                          trailing: IconButton(
+                            tooltip: 'Modifier le nom',
+                            icon: const Icon(Icons.edit),
+                            onPressed: () => showDialog(
+                                context: context, builder: (_) => Fiche(d)),
+                          ),
+                        ),
+                        SegmentedButton<String>(
+                          segments: const [
+                            ButtonSegment(
+                                value: 'client', label: Text('Client')),
+                            ButtonSegment(
+                                value: 'tech', label: Text('Technicien')),
+                          ],
+                          selected: {
+                            d.child('role').value == 'tech' ? 'tech' : 'client'
+                          },
+                          onSelectionChanged: (v) =>
+                              changer(context, d, {'role': v.first}),
+                        ),
+                        SwitchListTile(
+                          title: const Text('Bloquer l’accès'),
+                          value: d.child('actif').value == false,
+                          // Impossible de se bloquer soi-même.
+                          onChanged: d.key == monUid()
+                              ? null
+                              : (v) => changer(context, d, {'actif': !v}),
+                        ),
+                      ]),
                     ),
-                ]);
-              },
-            ),
+                  ),
+              ]);
+            },
           ),
         ),
       ]);
@@ -2875,5 +2935,43 @@ class _FicheConseilState extends State<FicheConseil> {
               onPressed: enCours ? null : publier,
               child: const Text('Publier')),
         ],
+      );
+}
+
+final bloque = ValueNotifier<bool>(false);
+
+Future<void> noterConnexion(String uid) async {
+  try {
+    // Seulement si le profil existe déjà.
+    if ((await base('users/$uid/role').get()).exists) {
+      await base('users/$uid/derniere').set(ServerValue.timestamp);
+    }
+  } catch (_) {}
+}
+
+class EcranBloque extends StatelessWidget {
+  const EcranBloque({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.block, size: 64, color: Colors.red),
+              const SizedBox(height: 16),
+              const Text(
+                  'L’accès à ton compte est bloqué.\nÉcris à $courriel pour en savoir plus.',
+                  textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () async {
+                  await FirebaseAuth.instance.signOut();
+                  await FirebaseAuth.instance.signInAnonymously();
+                },
+                child: const Text('Se déconnecter'),
+              ),
+            ]),
+          ),
+        ),
       );
 }
