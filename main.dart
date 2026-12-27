@@ -26,7 +26,7 @@ Future<void> main() async {
         storageBucket: 'reparetoi-50576.firebasestorage.app',
         messagingSenderId: '534612532913',
         appId: '1:534612532913:web:3db0115d6ec8cbf20d4c90',
-        databaseURL: databaseUrl.trim(),
+        databaseURL: databaseUrl,
       ),
     );
     final hote = Uri.tryParse(databaseUrl.trim())?.host ?? '';
