@@ -156,9 +156,9 @@ class Accueil extends StatelessWidget {
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'joindre', child: Text('Nous joindre')),
               PopupMenuItem(value: 'conf', child: Text('Confidentialité')),
-              PopupMenuItem(value: 'avis', child: Text('Donner mon avis')),
+              PopupMenuItem(value: 'avis', child: Text('Donner mon avis  🆕')),
               PopupMenuItem(
-                  value: 'contenu', child: Text('Proposer du contenu')),
+                  value: 'contenu', child: Text('Proposer du contenu  🆕')),
             ],
           ),
         ),
@@ -188,6 +188,7 @@ class Accueil extends StatelessWidget {
           Tuile('Outils', Icons.handyman),
           Tuile('Apprendre', Icons.lightbulb),
           Tuile('Demander de l’aide', Icons.support_agent),
+          Tuile('Protéger vos données', Icons.shield),
         ]),
       ]);
 }
@@ -236,7 +237,14 @@ class Tuile extends StatelessWidget {
   const Tuile(this.nom, this.icone, {super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      Stack(fit: StackFit.expand, children: [
+        carte(context),
+        if (nouveautes.contains(nom))
+          const Positioned(top: 8, right: 8, child: Nouveau()),
+      ]);
+
+  Widget carte(BuildContext context) {
     const cyan = Color(0xFF00E5FF);
     const violet = Color(0xFF8B5CF6);
     return Container(
@@ -255,7 +263,9 @@ class Tuile extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(22),
           onTap: () => aller(context,
-              nom == 'Conseils des techniciens'
+              nom == 'Protéger vos données'
+                  ? const Donnees()
+                  : nom == 'Conseils des techniciens'
                   ? const Conseils()
                   : nom == 'Formation'
                   ? const Formation()
@@ -418,6 +428,8 @@ class Astuces extends StatelessWidget {
           Card(
             child: ExpansionTile(
               title: Text(a.titre),
+              trailing:
+                  nouveautes.contains(a.titre) ? const Nouveau() : null,
               expandedAlignment: Alignment.centerLeft,
               childrenPadding: const EdgeInsets.all(16),
               children: [
@@ -1052,10 +1064,84 @@ class _TestVitesseState extends State<TestVitesse> {
   bool enCours = false;
   String reseau = '';
 
-  double mbps(int octets, Stopwatch t) =>
-      octets * 8 / t.elapsedMicroseconds;
+  static const serveur = 'https://speed.cloudflare.com';
 
-  Future<void> tester() async {
+  // Plusieurs téléchargements en même temps : un seul ne remplit pas
+  // une connexion rapide. Les 2 premières secondes (démarrage) sont ignorées.
+  Future<double> recevoir(http.Client client, bool complet) async {
+    final duree = Duration(seconds: complet ? 12 : 6);
+    final maximum = complet ? 2000000000 : 25000000;
+    final t = Stopwatch()..start();
+    var total = 0, debut = 0, tDebut = 0;
+    final affichage = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (mounted && tDebut > 0 && t.elapsedMicroseconds > tDebut) {
+        final v = (total - debut) * 8 / (t.elapsedMicroseconds - tDebut);
+        setState(() =>
+            resultat = 'Téléchargement : ${v.toStringAsFixed(0)} Mb/s…');
+      }
+    });
+    bool continuer() => t.elapsed < duree && total < maximum;
+    Future<void> flux() async {
+      try {
+        while (continuer()) {
+          final rep = await client
+              .send(http.Request(
+                  'GET', Uri.parse('$serveur/__down?bytes=25000000')))
+              .timeout(const Duration(seconds: 15));
+          if (rep.statusCode != 200) return;
+          await for (final bloc
+              in rep.stream.timeout(const Duration(seconds: 15))) {
+            total += bloc.length;
+            if (complet && tDebut == 0 && t.elapsed.inSeconds >= 2) {
+              debut = total;
+              tDebut = t.elapsedMicroseconds;
+            }
+            if (!continuer()) break;
+          }
+        }
+      } catch (_) {
+        // Ce flux s’arrête ; les autres continuent.
+      }
+    }
+
+    try {
+      await Future.wait([for (var i = 0; i < (complet ? 6 : 4); i++) flux()]);
+    } finally {
+      affichage.cancel();
+    }
+    final temps = t.elapsedMicroseconds - tDebut;
+    if (total - debut <= 0 || temps <= 0) throw Exception('réception');
+    return (total - debut) * 8 / temps;
+  }
+
+  Future<double> expedier(http.Client client, bool complet) async {
+    final t = Stopwatch()..start();
+    final duree = Duration(seconds: complet ? 8 : 3);
+    var total = 0;
+    Future<void> flux() async {
+      var taille = 250000;
+      while (t.elapsed < duree && (complet || total < 5000000)) {
+        final avant = t.elapsedMilliseconds;
+        final rep = await client
+            .post(Uri.parse('$serveur/__up'),
+                headers: {'content-type': 'text/plain'},
+                body: Uint8List(taille))
+            .timeout(const Duration(seconds: 30));
+        if (rep.statusCode != 200) return;
+        total += taille;
+        // Envois plus gros si la connexion est rapide.
+        if (t.elapsedMilliseconds - avant < 1000 && taille < 8000000) {
+          taille *= 2;
+        }
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < 4; i++) flux()]);
+    if (total == 0) throw Exception('envoi');
+    return total * 8 / t.elapsedMicroseconds;
+  }
+
+  Future<void> tester(bool complet) async {
     setState(() {
       enCours = true;
       resultat = '';
@@ -1074,34 +1160,22 @@ class _TestVitesseState extends State<TestVitesse> {
         reseau = 'Adresse IP et fournisseur non disponibles.';
       }
       if (mounted) setState(() {});
-      const base = 'https://speed.cloudflare.com';
-      const limite = Duration(seconds: 60);
-
-      var t = Stopwatch()..start();
-      await client.get(Uri.parse('$base/__down?bytes=0')).timeout(limite);
+      final t = Stopwatch()..start();
+      await client
+          .get(Uri.parse('$serveur/__down?bytes=0'))
+          .timeout(const Duration(seconds: 15));
       final delai = t.elapsedMilliseconds;
-
-      t = Stopwatch()..start();
-      final r = await client
-          .get(Uri.parse('$base/__down?bytes=10000000'))
-          .timeout(limite);
-      t.stop();
-      if (r.statusCode != 200) throw Exception('réception');
-      final reception = mbps(r.bodyBytes.length, t);
-
-      t = Stopwatch()..start();
-      final e = await client
-          .post(Uri.parse('$base/__up'),
-              headers: {'content-type': 'text/plain'},
-              body: Uint8List(2000000))
-          .timeout(limite);
-      t.stop();
-      if (e.statusCode != 200) throw Exception('envoi');
+      final reception = await recevoir(client, complet);
+      if (mounted) {
+        setState(() => resultat =
+            'Téléchargement : ${reception.toStringAsFixed(0)} Mb/s\nEnvoi en cours…');
+      }
+      final envoi = await expedier(client, complet);
 
       if (!mounted) return;
       setState(() => resultat =
           'Téléchargement : ${reception.toStringAsFixed(1)} Mb/s\n'
-          'Envoi : ${mbps(2000000, t).toStringAsFixed(1)} Mb/s\n'
+          'Envoi : ${envoi.toStringAsFixed(1)} Mb/s\n'
           'Temps de réponse : environ $delai ms');
     } catch (_) {
       if (mounted) {
@@ -1126,13 +1200,23 @@ class _TestVitesseState extends State<TestVitesse> {
             style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 16),
         const Text(
-            'Le test utilise environ 12 Mo. Ils peuvent compter dans ton forfait de données.',
+            'Test complet : sur une connexion rapide, il peut utiliser plus de 1 Go. Ne l’utilise pas sur les données cellulaires.',
             textAlign: TextAlign.center),
         const SizedBox(height: 16),
         FilledButton(
-          onPressed: enCours ? null : tester,
-          child: const Text('Lancer le test'),
+          onPressed: enCours ? null : () => tester(true),
+          child: const Text('Test complet (câble ou Wi-Fi)'),
         ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: enCours ? null : () => tester(false),
+          child: const Text('Test léger (environ 30 Mo, moins précis)'),
+        ),
+        const SizedBox(height: 16),
+        const Text(
+            'Pour vérifier un forfait de 1 Gb/s : branche l’ordinateur au routeur avec un câble, ferme les autres téléchargements et refais le test. En Wi-Fi, le résultat est souvent bien plus bas.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12)),
       ]);
 }
 
@@ -1852,7 +1936,10 @@ Widget option(BuildContext c, IconData i, String titre, Widget page) => Card(
       child: ListTile(
         leading: Icon(i),
         title: Text(titre),
-        trailing: const Icon(Icons.chevron_right),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (nouveautes.contains(titre)) const Nouveau(),
+          const Icon(Icons.chevron_right),
+        ]),
         onTap: () => aller(c, page),
       ),
     );
@@ -3968,4 +4055,144 @@ class _RouteurState extends State<Routeur> {
           const TestVitesse()),
     ]);
   }
+}
+
+class Donnees extends StatelessWidget {
+  const Donnees({super.key});
+
+  static const fiches = <(IconData, String, String)>[
+    (
+      Icons.verified_user,
+      'La règle à retenir : 3-2-1',
+      '• 3 copies de tes fichiers (l’original et 2 sauvegardes).\n'
+          '• Sur 2 supports différents (ex. disque externe et nuage).\n'
+          '• Dont 1 ailleurs que chez toi (le nuage, ou un disque laissé chez un proche).'
+    ),
+    (
+      Icons.checklist,
+      'Quoi sauvegarder et quand',
+      '• Photos, vidéos, documents, factures, documents d’impôts.\n'
+          '• Contacts et photos du cellulaire.\n'
+          '• Favoris, mots de passe (dans un gestionnaire) et codes de secours.\n'
+          '• Au moins une fois par semaine, ou automatiquement.\n'
+          'Les programmes se réinstallent : ce sont tes fichiers personnels qui sont irremplaçables.'
+    ),
+    (
+      Icons.save,
+      'Disque dur externe : Windows',
+      'Choisis un disque au moins 2 fois plus grand que tes fichiers.\n\n'
+          'Copie simple :\n'
+          '1. Branche le disque.\n'
+          '2. Ouvre l’Explorateur de fichiers (touche Windows + E).\n'
+          '3. Copie les dossiers Documents, Images, Bureau et Vidéos sur le disque, dans un dossier daté.\n\n'
+          'Automatique (Historique des fichiers) :\n'
+          '1. Dans la recherche Windows, écris « Historique des fichiers ».\n'
+          '2. Choisis le disque, puis Activer.'
+    ),
+    (
+      Icons.laptop_mac,
+      'Disque dur externe : Mac',
+      '1. Branche le disque.\n'
+          '2. Réglages Système, Général, Time Machine.\n'
+          '3. Ajoute le disque de sauvegarde.\n'
+          'Le disque peut être effacé pendant la préparation : utilise un disque vide.'
+    ),
+    (
+      Icons.usb,
+      'Clé USB',
+      'Pratique pour copier ou transporter quelques fichiers importants.\n\n'
+          '1. Branche la clé.\n'
+          '2. Sélectionne tes fichiers, puis Ctrl + C.\n'
+          '3. Ouvre la clé et fais Ctrl + V.\n'
+          '4. Ouvre quelques fichiers sur la clé pour vérifier.\n'
+          '5. Éjecte la clé avant de la retirer.\n\n'
+          'Une clé se perd et peut lâcher : elle ne doit jamais être ta seule copie.'
+    ),
+    (
+      Icons.cloud,
+      'Nuage : quelle option ?',
+      'Espace gratuit (peut changer) :\n'
+          '• OneDrive (Windows) : 5 Go.\n'
+          '• Google Drive : jusqu’à 15 Go, partagés avec Gmail et Photos. Certains nouveaux comptes sans numéro de téléphone n’ont que 5 Go.\n'
+          '• iCloud (iPhone, Mac) : 5 Go.\n'
+          '• Dropbox : 2 Go.\n'
+          'Des forfaits payants offrent plus d’espace.'
+    ),
+    (
+      Icons.cloud_upload,
+      'Nuage : comment faire',
+      'Ordinateur :\n'
+          '1. Ouvre OneDrive (déjà dans Windows), Google Drive, iCloud ou Dropbox et connecte-toi.\n'
+          '2. Choisis les dossiers à synchroniser.\n'
+          '3. Attends que la synchronisation soit terminée.\n\n'
+          'Cellulaire :\n'
+          '• Android : Google Photos, puis active la sauvegarde.\n'
+          '• iPhone : Réglages, ton nom, iCloud, puis Photos et Sauvegarde iCloud.\n\n'
+          'Attention : la synchronisation n’est pas une sauvegarde complète. Un fichier supprimé l’est souvent partout. Garde aussi une copie sur un disque.'
+    ),
+    (
+      Icons.lock,
+      'Protéger contre les virus et les rançongiciels',
+      '• Débranche le disque externe après la sauvegarde.\n'
+          '• Mot de passe unique et double vérification sur ton compte nuage.\n'
+          '• Fais les mises à jour.\n'
+          '• Teste de temps en temps : ouvre quelques fichiers sauvegardés.'
+    ),
+    (
+      Icons.warning,
+      'Disque qui fait du bruit ou fichiers perdus',
+      'Arrête d’utiliser l’appareil : continuer peut rendre la récupération impossible. N’installe rien sur le disque touché et demande un technicien.'
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) => Page('Protéger vos données', [
+        for (final f in fiches)
+          Card(
+            child: ExpansionTile(
+              leading: Icon(f.$1),
+              title: Text(f.$2),
+              expandedAlignment: Alignment.centerLeft,
+              childrenPadding: const EdgeInsets.all(16),
+              children: [Text(f.$3)],
+            ),
+          ),
+        option(context, Icons.support_agent,
+            'Besoin d’aide pour tes sauvegardes ?',
+            const Contact('Sauvegarde de données')),
+      ]);
+}
+
+// À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
+const nouveautes = <String>{
+  'Protéger vos données',
+  'Apprendre',
+  'Outils',
+  'Trucs et astuces',
+  'Conseils des techniciens',
+  'Test de vitesse',
+  'Choisir son routeur',
+  'Choisir son forfait Internet',
+  'Mon routeur limite-t-il ma vitesse ?',
+  'Mon compte et mes demandes',
+  'Utilisateurs',
+  'Messagerie',
+  'Fiches « Apprendre »',
+  'Ajouter dans Apprendre',
+};
+
+class Nouveau extends StatelessWidget {
+  const Nouveau({super.key});
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+            color: Colors.pinkAccent,
+            borderRadius: BorderRadius.circular(10)),
+        child: const Text('NOUVEAU',
+            style: TextStyle(
+                color: Colors.white,
+                fontSize: 10,
+                fontWeight: FontWeight.bold)),
+      );
 }
