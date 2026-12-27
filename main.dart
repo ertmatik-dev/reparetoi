@@ -156,15 +156,16 @@ class Accueil extends StatelessWidget {
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'joindre', child: Text('Nous joindre')),
               PopupMenuItem(value: 'conf', child: Text('Confidentialité')),
-              PopupMenuItem(value: 'avis', child: Text('Donner mon avis  🆕')),
+              PopupMenuItem(value: 'avis', child: Text('Donner mon avis')),
               PopupMenuItem(
-                  value: 'contenu', child: Text('Proposer du contenu  🆕')),
+                  value: 'contenu', child: Text('Proposer du contenu')),
             ],
           ),
         ),
         const Bonjour(),
         const BandeauAnnonce(),
         const BoutonsCompte(),
+        const EtatReseaux(),
         const BandeauTech(),
         const AlerteDemandes(),
         const MesMessages(),
@@ -4173,20 +4174,7 @@ class Donnees extends StatelessWidget {
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
 const nouveautes = <String>{
-  'Protéger vos données',
-  'Apprendre',
-  'Outils',
-  'Trucs et astuces',
-  'Conseils des techniciens',
-  'Test de vitesse',
-  'Choisir son routeur',
-  'Choisir son forfait Internet',
-  'Mon routeur limite-t-il ma vitesse ?',
-  'Mon compte et mes demandes',
-  'Utilisateurs',
-  'Messagerie',
-  'Fiches « Apprendre »',
-  'Ajouter dans Apprendre',
+  'État des réseaux',
 };
 
 class Nouveau extends StatelessWidget {
@@ -4302,4 +4290,193 @@ class BoutonsCompte extends StatelessWidget {
       },
     );
   }
+}
+
+const fournisseurs = <String, String>{
+  'videotron': 'Vidéotron',
+  'bell': 'Bell',
+  'telus': 'Telus',
+  'rogers': 'Rogers',
+  'fizz': 'Fizz',
+  'cogeco': 'Cogeco',
+  'koodo': 'Koodo',
+  'virgin': 'Virgin Plus',
+};
+
+const etats = <String, (String, Color)>{
+  'probleme': ('Problèmes signalés', Colors.orange),
+  'panne': ('En panne', Colors.red),
+};
+
+// Une alerte disparaît après 24 h pour ne pas afficher une vieille panne.
+bool alerteActive(DataSnapshot? d) {
+  final date = d?.child('date').value;
+  return d != null &&
+      etats.containsKey(d.child('statut').value) &&
+      date is int &&
+      DateTime.now().millisecondsSinceEpoch - date < 86400000;
+}
+
+String detailAlerte(DataSnapshot d) {
+  final x = DateTime.fromMillisecondsSinceEpoch(d.child('date').value as int);
+  final region = '${d.child('region').value ?? ''}';
+  return '${region.isEmpty ? '' : 'Région : $region · '}'
+      'mis à jour à ${x.hour} h ${x.minute.toString().padLeft(2, '0')}';
+}
+
+class EtatReseaux extends StatelessWidget {
+  const EtatReseaux({super.key});
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: base('reseaux').onValue,
+      builder: (context, snap) {
+        if (!snap.hasData) return const SizedBox.shrink();
+        final actives = [
+          for (final e in fournisseurs.entries)
+            if (alerteActive(snap.data!.snapshot.child(e.key))) e
+        ];
+        return Card(
+          child: Column(children: [
+            for (final e in actives)
+              Builder(builder: (context) {
+                final d = snap.data!.snapshot.child(e.key);
+                final etat = etats[d.child('statut').value]!;
+                return ListTile(
+                  leading: Icon(Icons.warning, color: etat.$2),
+                  title: Text('${e.value} : ${etat.$1.toLowerCase()}'),
+                  subtitle: Text(detailAlerte(d)),
+                  onTap: () => aller(context, const Reseaux()),
+                );
+              }),
+            ListTile(
+              leading: const Icon(Icons.cell_tower),
+              title: const Text('État des réseaux'),
+              subtitle: actives.isEmpty
+                  ? const Text('Aucune panne signalée par notre équipe')
+                  : null,
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (nouveautes.contains('État des réseaux')) const Nouveau(),
+                const Icon(Icons.chevron_right),
+              ]),
+              onTap: () => aller(context, const Reseaux()),
+            ),
+          ]),
+        );
+      },
+    );
+  }
+}
+
+class Reseaux extends StatelessWidget {
+  const Reseaux({super.key});
+
+  Future<void> modifier(
+      BuildContext context, String cle, String nom, DataSnapshot d) async {
+    var statut = alerteActive(d) ? '${d.child('statut').value}' : 'ok';
+    final region = TextEditingController(
+        text: alerteActive(d) ? '${d.child('region').value ?? ''}' : '');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, maj) => AlertDialog(
+          title: Text(nom),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final v in const {
+                'ok': 'Rien à signaler',
+                'probleme': 'Problèmes',
+                'panne': 'En panne',
+              }.entries)
+                ChoiceChip(
+                    label: Text(v.value),
+                    selected: statut == v.key,
+                    onSelected: (_) => maj(() => statut = v.key)),
+            ]),
+            TextField(
+                controller: region,
+                maxLength: 60,
+                decoration: const InputDecoration(
+                    labelText: 'Région', hintText: 'ex. Québec')),
+          ]),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: const Text('Annuler')),
+            FilledButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: const Text('Enregistrer')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await base('reseaux/$cle').set(statut == 'ok'
+          ? null
+          : {
+              'statut': statut,
+              'region': region.text.trim(),
+              'date': ServerValue.timestamp,
+            });
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('La modification a échoué : $e')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('État des réseaux', [
+        const Text(
+            'Ces informations sont inscrites par l’équipe RSL. Ce n’est pas un état officiel des compagnies.',
+            textAlign: TextAlign.center),
+        const SizedBox(height: 12),
+        if (!firebaseOk)
+          const Text('Service indisponible.')
+        else
+          FutureBuilder(
+            future: estEquipe(),
+            builder: (context, equipe) => StreamBuilder(
+              stream: base('reseaux').onValue,
+              builder: (context, snap) {
+                if (snap.hasError) return const Text('Accès refusé.');
+                if (!snap.hasData) return const LinearProgressIndicator();
+                return Column(children: [
+                  for (final e in fournisseurs.entries)
+                    Builder(builder: (context) {
+                      final d = snap.data!.snapshot.child(e.key);
+                      final etat = alerteActive(d)
+                          ? etats[d.child('statut').value]
+                          : null;
+                      return Card(
+                        child: ListTile(
+                          leading: Icon(Icons.circle,
+                              color: etat?.$2 ?? Colors.green),
+                          title: Text(e.value),
+                          subtitle: Text(etat == null
+                              ? 'Aucune panne signalée'
+                              : '${etat.$1} · ${detailAlerte(d)}'),
+                          trailing: equipe.data == true
+                              ? const Icon(Icons.edit)
+                              : null,
+                          onTap: equipe.data == true
+                              ? () => modifier(context, e.key, e.value, d)
+                              : null,
+                        ),
+                      );
+                    }),
+                ]);
+              },
+            ),
+          ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.open_in_new),
+          label: const Text('Vérifier les signalements sur Downdetector'),
+          onPressed: () => launchUrl(Uri.parse('https://downdetector.ca/')),
+        ),
+      ]);
 }
