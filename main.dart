@@ -77,6 +77,13 @@ class Page extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(titre)),
+        bottomNavigationBar: const SafeArea(
+          child: Padding(
+            padding: EdgeInsets.all(8),
+            child: Text('© 2026 RSL Informatique. Tous droits réservés.',
+                textAlign: TextAlign.center, style: TextStyle(fontSize: 11)),
+          ),
+        ),
         body: SafeArea(
             child: Center(
           child: ConstrainedBox(
@@ -200,8 +207,10 @@ class Tuile extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(22),
           onTap: () => aller(context,
-              nom == 'Demander de l’aide'
-                  ? const Formulaire('Question générale')
+              nom == 'Formation'
+                  ? const Formation()
+                  : nom == 'Demander de l’aide'
+                  ? const Contact('Question générale')
                   : groupes.containsKey(nom)
                   ? Groupe(nom)
                   : nom == 'Trouver ma cartouche'
@@ -463,6 +472,9 @@ class Solutions extends StatelessWidget {
             'Essaie ceci d’abord. Odeur de brûlé ou batterie gonflée : arrête, et débranche seulement si c’est sans danger. Fumée ou feu : sors et compose le 911.'),
         const SizedBox(height: 12),
         DejaRegle(service),
+        if (service == 'Internet / Wi-Fi')
+          option(context, Icons.vpn_lock, 'Un VPN peut ralentir la connexion',
+              const Formation(vpn: true)),
         if (service == 'Imprimante')
           Card(
             child: ListTile(
@@ -522,7 +534,7 @@ class Solutions extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         OutlinedButton(
-          onPressed: () => aller(context, Formulaire(service)),
+          onPressed: () => aller(context, Contact(service)),
           child: const Text('Trouver un technicien'),
         ),
       ]);
@@ -771,7 +783,7 @@ class TopWindows extends StatelessWidget {
         const SizedBox(height: 16),
         OutlinedButton(
           onPressed: () =>
-              aller(context, const Formulaire('Problème Windows')),
+              aller(context, const Contact('Problème Windows')),
           child: const Text('Trouver un technicien'),
         ),
       ]);
@@ -897,6 +909,7 @@ class TestVitesse extends StatefulWidget {
 class _TestVitesseState extends State<TestVitesse> {
   String resultat = '';
   bool enCours = false;
+  String reseau = '';
 
   double mbps(int octets, Stopwatch t) =>
       octets * 8 / t.elapsedMicroseconds;
@@ -908,6 +921,18 @@ class _TestVitesseState extends State<TestVitesse> {
     });
     final client = http.Client();
     try {
+      try {
+        final rep = await client
+            .get(Uri.parse('https://ipwho.is/'))
+            .timeout(const Duration(seconds: 10));
+        final j = jsonDecode(utf8.decode(rep.bodyBytes));
+        if (j['success'] != true) throw Exception('ip');
+        reseau = 'Adresse IP : ${j['ip']}\n'
+            'Fournisseur : ${j['connection']?['isp'] ?? 'inconnu'}';
+      } catch (_) {
+        reseau = 'Adresse IP et fournisseur non disponibles.';
+      }
+      if (mounted) setState(() {});
       const base = 'https://speed.cloudflare.com';
       const limite = Duration(seconds: 60);
 
@@ -951,6 +976,9 @@ class _TestVitesseState extends State<TestVitesse> {
   @override
   Widget build(BuildContext context) => Page('Test de vitesse', [
         const Icon(Icons.speed, size: 100, color: Color(0xFF00E5FF)),
+        SelectableText(reseau, textAlign: TextAlign.center),
+        const Text('Avec un VPN, l’adresse et le fournisseur sont ceux du VPN.',
+            textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),
         if (enCours) const LinearProgressIndicator(),
         Text(resultat,
             textAlign: TextAlign.center,
@@ -978,7 +1006,7 @@ class MonOrdi extends StatelessWidget {
         const SizedBox(height: 16),
         OutlinedButton(
           onPressed: () =>
-              aller(context, const Formulaire('C’est quoi mon ordi ?')),
+              aller(context, const Contact('C’est quoi mon ordi ?')),
           child: const Text('Demander de l’aide'),
         ),
       ]);
@@ -1010,7 +1038,7 @@ class Joindre extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         FilledButton(
-          onPressed: () => aller(context, const Formulaire('Question générale')),
+          onPressed: () => aller(context, const Contact('Question générale')),
           child: const Text('Demander de l’aide'),
         ),
       ]);
@@ -1024,7 +1052,7 @@ class Confidentialite extends StatelessWidget {
             'Responsable des renseignements personnels : $responsable, $courriel.\n\n'
             'Ce que nous recueillons : ton nom, ton courriel ou téléphone, la description du problème et les solutions consultées, seulement quand tu envoies une demande.\n\n'
             'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
-            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare sert au test de vitesse et reçoit alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes et les candidatures des personnes connectées et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
+            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
             'Tes droits : tu peux demander l’accès, la correction ou la suppression de tes renseignements à $courriel. Tu peux aussi porter plainte à la Commission d’accès à l’information du Québec.\n\n'
@@ -1397,6 +1425,8 @@ class _CompteState extends State<Compte> {
                   const Text(
                       'Valide ton courriel pour accéder aux outils de technicien.'),
                 if (estTech) ...[
+                  option(context, Icons.chat, 'Messages en direct',
+                      const Conversations()),
                   option(context, Icons.pending_actions, 'Demandes en cours',
                       const ListeTech('cours')),
                   option(context, Icons.screen_share, 'Soutien à distance',
@@ -1442,6 +1472,8 @@ class PanelAdmin extends StatelessWidget {
   Widget build(BuildContext context) => Page('Panneau admin', [
         option(context, Icons.campaign, 'Bannière « À savoir »',
             const AnnonceAdmin()),
+        option(context, Icons.chat, 'Messages en direct',
+            const Conversations()),
         option(context, Icons.update, 'Infos du jour', const InfosAdmin()),
         option(context, Icons.inbox, 'Demandes des clients',
             const Demandes()),
@@ -2173,7 +2205,8 @@ class _RechercheState extends State<Recherche> {
       if (r.length > 2) ...[
         for (final m in mots.entries)
           if (m.value.contains(r))
-            option(context, Icons.build, m.key, Solutions(m.key)),
+            option(context, Icons.build, m.key,
+                m.key == 'Formation' ? const Formation() : Solutions(m.key)),
         for (final t in topWindows)
           if (t.titre.toLowerCase().contains(r))
             Card(
@@ -2184,8 +2217,235 @@ class _RechercheState extends State<Recherche> {
               ),
             ),
         option(context, Icons.support_agent, 'Demander de l’aide',
-            const Formulaire('Question générale')),
+            const Contact('Question générale')),
       ],
     ]);
   }
+}
+
+class Contact extends StatelessWidget {
+  final String service;
+  const Contact(this.service, {super.key});
+  @override
+  Widget build(BuildContext context) => Page('Demander de l’aide', [
+        option(context, Icons.email, 'Envoyer un courriel',
+            Formulaire(service)),
+        if (firebaseOk)
+          StreamBuilder(
+            stream: base('techs').onValue,
+            builder: (context, snap) {
+              final dispo =
+                  snap.data?.snapshot.children.isNotEmpty ?? false;
+              final uid = FirebaseAuth.instance.currentUser?.uid;
+              return Card(
+                child: ListTile(
+                  enabled: dispo && uid != null,
+                  leading: const Icon(Icons.chat),
+                  title: const Text('Clavarder avec un technicien'),
+                  subtitle: Text(dispo
+                      ? 'Un technicien est en ligne'
+                      : 'Aucun technicien en ligne'),
+                  onTap: () => aller(context, Clavardage(uid!)),
+                ),
+              );
+            },
+          ),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.facebook),
+            title: const Text('Nous contacter sur Facebook'),
+            onTap: () => launchUrl(Uri.parse(facebookRsl),
+                mode: LaunchMode.externalApplication),
+          ),
+        ),
+      ]);
+}
+
+class Clavardage extends StatefulWidget {
+  final String uid;
+  final bool technicien;
+  const Clavardage(this.uid, {this.technicien = false, super.key});
+  @override
+  State<Clavardage> createState() => _ClavardageState();
+}
+
+class _ClavardageState extends State<Clavardage> {
+  final texte = TextEditingController();
+  late final flux = base('chats/${widget.uid}/messages').onValue;
+  String erreur = '';
+
+  @override
+  void dispose() {
+    texte.dispose();
+    super.dispose();
+  }
+
+  Future<void> envoyer() async {
+    final m = texte.text.trim();
+    if (m.isEmpty) return;
+    try {
+      await base('chats/${widget.uid}/messages').push().set({
+        'texte': m,
+        'de': widget.technicien ? 'tech' : 'client',
+      });
+      texte.clear();
+      if (mounted) setState(() => erreur = '');
+    } catch (_) {
+      if (mounted) setState(() => erreur = 'Message non envoyé.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Clavardage', [
+        const Text('N’écris aucun mot de passe ni code de vérification.'),
+        StreamBuilder(
+          stream: flux,
+          builder: (context, snap) => Column(children: [
+            for (final d
+                in snap.data?.snapshot.children ?? const <DataSnapshot>[])
+              Align(
+                alignment:
+                    (d.child('de').value == 'tech') == widget.technicien
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(
+                        '${d.child('de').value == 'tech' ? 'Technicien' : 'Client'} : ${d.child('texte').value}'),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+        TextField(
+          controller: texte,
+          maxLength: 1000,
+          onSubmitted: (_) => envoyer(),
+          decoration: InputDecoration(
+            labelText: 'Ton message',
+            suffixIcon: IconButton(
+                icon: const Icon(Icons.send), onPressed: envoyer),
+          ),
+        ),
+        Text(erreur),
+      ]);
+}
+
+class Conversations extends StatelessWidget {
+  const Conversations({super.key});
+  @override
+  Widget build(BuildContext context) => Page('Messages en direct', [
+        StreamBuilder(
+          stream: base('chats').onValue,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Accès refusé.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final liste = snap.data!.snapshot.children.toList();
+            if (liste.isEmpty) return const Text('Aucun message.');
+            return Column(children: [
+              for (final c in liste)
+                Card(
+                  child: ListTile(
+                    title: Text(
+                        '${c.child('messages').children.last.child('texte').value}'),
+                    subtitle: Text(
+                        c.child('messages').children.last.child('de').value ==
+                                'client'
+                            ? 'En attente de réponse'
+                            : 'Répondu'),
+                    onTap: () => aller(
+                        context, Clavardage(c.key!, technicien: true)),
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]);
+}
+
+const coursFacebook = <Solution>[
+  Solution('Récupérer un compte Facebook',
+      '1. Utilise un appareil et un navigateur où tu t’es déjà connecté.\n'
+      '2. Va sur facebook.com/hacked (compte piraté) ou facebook.com/login/identify (mot de passe oublié).\n'
+      '3. Suis les étapes. Sécurise aussi le courriel lié au compte.\n'
+      '4. Une fois rentré : change le mot de passe, retire les courriels et numéros inconnus, déconnecte les appareils inconnus.\n'
+      'Ne paie jamais quelqu’un qui promet de récupérer ton compte.',
+      'https://www.facebook.com/hacked'),
+  Solution('Ajouter une adresse de secours sur Facebook',
+      '1. Ouvre les Paramètres, puis l’Espace Comptes (ou Compte Meta).\n'
+      '2. Informations personnelles, puis Coordonnées.\n'
+      '3. Ajouter un nouveau contact, puis Courriel.\n'
+      '4. Confirme avec le code reçu.\n'
+      'Le nom des menus peut varier.'),
+];
+
+const cours2fa = <Solution>[
+  Solution('Pourquoi activer la double vérification ?',
+      'En plus du mot de passe, on te demande une deuxième preuve : un code, une approbation ou une clé. Un pirate qui a seulement ton mot de passe reste donc bloqué.\n\n'
+      'Une application d’authentification ou une clé d’accès protège mieux qu’un texto. Garde les codes de secours en lieu sûr et ne les donne à personne.'),
+  Solution('Google / Gmail',
+      'Compte Google, Sécurité et connexion, Validation en deux étapes.',
+      'https://myaccount.google.com/security'),
+  Solution('Microsoft / Outlook',
+      'Compte Microsoft, Sécurité, gestion de la connexion, puis Vérification en deux étapes.',
+      'https://account.microsoft.com/security'),
+  Solution('Facebook et Instagram',
+      'Espace Comptes (ou Compte Meta), Mot de passe et sécurité, Authentification à deux facteurs. Choisis le compte et la méthode.'),
+  Solution('Apple',
+      'Sur iPhone : Réglages, ton nom, Connexion et sécurité, Identification à deux facteurs.'),
+];
+
+const coursVpn = <Solution>[
+  Solution('VPN de travail ou VPN commercial ?',
+      'VPN de travail (de bureau) : relie ton ordinateur au réseau de ton employeur pour accéder aux fichiers et logiciels. L’employeur le configure.\n\n'
+      'VPN commercial : service payant ou gratuit qui fait passer ta connexion par ses serveurs. Il masque ton adresse IP aux sites et protège le trajet sur un Wi-Fi public. Il ne bloque pas les arnaques et ne rend pas anonyme.'),
+  Solution('Effet sur la connexion et la vitesse',
+      'Le VPN chiffre les données et ajoute un détour. La vitesse baisse souvent et le délai augmente.\n\n'
+      'Elle varie selon la distance du serveur, son achalandage, ton Wi-Fi, la puissance de l’appareil et ton forfait. Pour comparer, fais le test de vitesse avec et sans VPN, si ton employeur le permet.'),
+  Solution('Forfait recommandé pour le télétravail avec VPN',
+      'Minimum suggéré par RSL : 50 Mb/s en téléchargement et 10 Mb/s en envoi, pour une personne.\n\n'
+      'Avec appels vidéo fréquents, gros fichiers ou plusieurs personnes : 100 Mb/s et 20 Mb/s ou plus. Vérifie aussi les exigences de ton employeur.'),
+];
+
+class Formation extends StatelessWidget {
+  final bool vpn;
+  const Formation({this.vpn = false, super.key});
+
+  Widget fiche(BuildContext context, Solution x) => Card(
+        child: ExpansionTile(
+          title: Text(x.titre),
+          initiallyExpanded: vpn,
+          childrenPadding: const EdgeInsets.all(16),
+          children: [
+            Text(x.texte),
+            if (x.lien != null)
+              TextButton(
+                onPressed: () => launchUrl(Uri.parse(x.lien!)),
+                child: const Text('Ouvrir le site officiel'),
+              ),
+          ],
+        ),
+      );
+
+  Widget titre(String t) => Padding(
+        padding: const EdgeInsets.only(top: 16, bottom: 8),
+        child: Text(t,
+            style:
+                const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+      );
+
+  @override
+  Widget build(BuildContext context) => Page(vpn ? 'VPN' : 'Formation', [
+        if (!vpn) ...[
+          titre('Compte Facebook'),
+          for (final x in coursFacebook) fiche(context, x),
+          titre('Double vérification'),
+          for (final x in cours2fa) fiche(context, x),
+          titre('VPN'),
+        ],
+        for (final x in coursVpn) fiche(context, x),
+        option(context, Icons.support_agent, 'Demander une formation',
+            const Contact('Formation')),
+      ]);
 }
