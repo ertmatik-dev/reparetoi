@@ -92,6 +92,21 @@ class Accueil extends StatelessWidget {
   const Accueil({super.key});
   @override
   Widget build(BuildContext context) => Page('RépareToi.ca', [
+        StreamBuilder(
+          stream: firebaseOk ? FirebaseAuth.instance.authStateChanges() : null,
+          builder: (context, snap) => FilledButton.icon(
+            style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(56)),
+            icon: const Icon(Icons.account_circle),
+            label: Text(
+                snap.data == null || snap.data!.isAnonymous
+                    ? 'Connexion'
+                    : 'Mon compte',
+                style: const TextStyle(fontSize: 20)),
+            onPressed: () => aller(context, const Compte()),
+          ),
+        ),
+        const SizedBox(height: 12),
         const BandeauTech(),
         const Text('De quoi as-tu besoin ?',
             textAlign: TextAlign.center, style: TextStyle(fontSize: 20)),
@@ -115,10 +130,6 @@ class Accueil extends StatelessWidget {
         FilledButton.tonal(
           onPressed: () => aller(context, const Joindre()),
           child: const Text('Nous joindre'),
-        ),
-        TextButton(
-          onPressed: () => aller(context, const Compte()),
-          child: const Text('Connexion / Mon compte'),
         ),
         TextButton(
           onPressed: () => aller(context, const Confidentialite()),
@@ -538,6 +549,11 @@ class _FormulaireState extends State<Formulaire> {
       }).timeout(const Duration(seconds: 20));
       if (r.statusCode != 200) throw Exception('envoi');
       await enregistrer(widget.service, 'Demande envoyée', texte.text);
+      await sauverDemande(widget.service, texte.text, {
+        'nom': nom.text,
+        'contact': '${email.text} ${telephone.text}',
+        'type': surPlace ? 'sur place' : 'à distance',
+      });
       if (mounted) setState(() => envoye = true);
     } catch (_) {
       if (mounted) {
@@ -974,7 +990,7 @@ class Confidentialite extends StatelessWidget {
             'Responsable des renseignements personnels : $responsable, $courriel.\n\n'
             'Ce que nous recueillons : ton nom, ton courriel ou téléphone, la description du problème et les solutions consultées, seulement quand tu envoies une demande.\n\n'
             'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
-            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare sert au test de vitesse et reçoit alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle) et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
+            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare sert au test de vitesse et reçoit alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes et les candidatures des personnes connectées et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
             'Tes droits : tu peux demander l’accès, la correction ou la suppression de tes renseignements à $courriel. Tu peux aussi porter plainte à la Commission d’accès à l’information du Québec.\n\n'
@@ -1330,10 +1346,31 @@ class _CompteState extends State<Compte> {
                 ] else
                   const Text('Courriel validé ✔'),
                 if (!actif) const Text('Ce compte est désactivé.'),
+                if (actif && !estTech && !estAdmin) ...[
+                  option(context, Icons.pending_actions,
+                      'Statut de ma demande', const Statut()),
+                  option(context, Icons.history, 'Mes demandes',
+                      const MesDemandes()),
+                  option(context, Icons.engineering, 'Devenir technicien',
+                      const Devenir()),
+                  option(context, Icons.share,
+                      'Recommander l’application à un ami', const Partager()),
+                ],
+                if (estTech) ...[
+                  option(context, Icons.pending_actions, 'Demandes en cours',
+                      const ListeTech('cours')),
+                  option(context, Icons.screen_share, 'Soutien à distance',
+                      const ListeTech('distance')),
+                  option(context, Icons.task_alt, 'Demandes faites',
+                      const ListeTech('faites')),
+                  option(context, Icons.build_circle,
+                      'Liste des problèmes corrigés',
+                      const ListeTech('corriges')),
+                ],
                 if (estTech || estAdmin)
                   FilledButton.tonal(
                     onPressed: () => aller(context, const EspaceTech()),
-                    child: const Text('Espace technicien'),
+                    child: const Text('Ma disponibilité'),
                   ),
                 if (estAdmin)
                   FilledButton(
@@ -1363,6 +1400,10 @@ class PanelAdmin extends StatelessWidget {
   const PanelAdmin({super.key});
   @override
   Widget build(BuildContext context) => Page('Panneau admin', [
+        option(context, Icons.inbox, 'Demandes des clients',
+            const Demandes()),
+        option(context, Icons.engineering, 'Candidatures de technicien',
+            const Candidatures()),
         FilledButton.icon(
           icon: const Icon(Icons.person_add),
           label: const Text('Ajouter un utilisateur'),
@@ -1525,4 +1566,311 @@ class _FicheState extends State<Fiche> {
               child: const Text('Enregistrer')),
         ],
       );
+}
+
+Widget option(BuildContext c, IconData i, String titre, Widget page) => Card(
+      child: ListTile(
+        leading: Icon(i),
+        title: Text(titre),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => aller(c, page),
+      ),
+    );
+
+String? monUid() {
+  if (!firebaseOk) return null;
+  final u = FirebaseAuth.instance.currentUser;
+  return u == null || u.isAnonymous ? null : u.uid;
+}
+
+Future<void> sauverDemande(String service, String description,
+    Map<String, String> infos) async {
+  final uid = monUid();
+  if (uid == null) return;
+  final d = DateTime.now();
+  try {
+    await base('demandes/$uid').push().set({
+      'service': service,
+      'description': description,
+      'date': '${d.day}/${d.month}/${d.year}',
+      'statut': 'Reçue',
+      ...infos,
+    });
+  } catch (e) {
+    debugPrint('Demande : $e');
+  }
+}
+
+class Statut extends StatelessWidget {
+  const Statut({super.key});
+  @override
+  Widget build(BuildContext context) => Page('Statut de ma demande', [
+        StreamBuilder(
+          stream: base('demandes/${monUid()}').onValue,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Lecture impossible.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final liste = snap.data!.snapshot.children.toList().reversed;
+            if (liste.isEmpty) {
+              return const Text('Aucune demande envoyée avec ce compte.');
+            }
+            return Column(children: [
+              for (final d in liste)
+                Card(
+                  child: ListTile(
+                    title: Text(
+                        '${d.child('service').value} : ${d.child('statut').value}'),
+                    subtitle: Text(
+                        '${d.child('date').value}\n${d.child('description').value}'),
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]);
+}
+
+class Demandes extends StatelessWidget {
+  const Demandes({super.key});
+  @override
+  Widget build(BuildContext context) => Page('Demandes des clients', [
+        StreamBuilder(
+          stream: base('demandes').onValue,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Accès refusé.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            return Column(children: [
+              for (final client in snap.data!.snapshot.children)
+                for (final d in client.children)
+                  Card(
+                    child: ListTile(
+                      title: Text(
+                          '${d.child('service').value} : ${d.child('statut').value}'),
+                      subtitle: Text(
+                          '${d.child('date').value}\n${d.child('description').value}'),
+                      trailing: PopupMenuButton<String>(
+                        onSelected: (v) => d.ref.update({'statut': v}),
+                        itemBuilder: (_) => [
+                          for (final v in ['Reçue', 'En cours', 'Terminée'])
+                            PopupMenuItem(value: v, child: Text(v)),
+                        ],
+                      ),
+                    ),
+                  ),
+            ]);
+          },
+        ),
+      ]);
+}
+
+class Devenir extends StatefulWidget {
+  const Devenir({super.key});
+  @override
+  State<Devenir> createState() => _DevenirState();
+}
+
+class _DevenirState extends State<Devenir> {
+  final texte = TextEditingController();
+  String message = '';
+
+  @override
+  void dispose() {
+    texte.dispose();
+    super.dispose();
+  }
+
+  Future<void> envoyer() async {
+    if (texte.text.trim().isEmpty) {
+      setState(() => message = 'Décris tes compétences.');
+      return;
+    }
+    try {
+      await base('candidatures/${monUid()}').set({
+        'email': FirebaseAuth.instance.currentUser!.email,
+        'competences': texte.text.trim(),
+      });
+      if (mounted) setState(() => message = 'Candidature envoyée ✔');
+    } catch (_) {
+      if (mounted) setState(() => message = 'L’envoi a échoué.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Devenir technicien', [
+        TextField(
+          controller: texte,
+          maxLines: 6,
+          decoration: const InputDecoration(
+              labelText: 'Compétences, expérience et région',
+              border: OutlineInputBorder()),
+        ),
+        const SizedBox(height: 12),
+        Text(message),
+        FilledButton(
+            onPressed: envoyer, child: const Text('Envoyer ma candidature')),
+      ]);
+}
+
+class Candidatures extends StatelessWidget {
+  const Candidatures({super.key});
+  @override
+  Widget build(BuildContext context) => Page('Candidatures', [
+        StreamBuilder(
+          stream: base('candidatures').onValue,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Accès refusé.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            return Column(children: [
+              for (final c in snap.data!.snapshot.children)
+                Card(
+                  child: ListTile(
+                    title: Text('${c.child('email').value}'),
+                    subtitle: Text('${c.child('competences').value}'),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      IconButton(
+                        tooltip: 'Accepter',
+                        icon: const Icon(Icons.check),
+                        onPressed: () async {
+                          await base('users/${c.key}')
+                              .update({'role': 'tech'});
+                          await c.ref.remove();
+                        },
+                      ),
+                      IconButton(
+                        tooltip: 'Refuser',
+                        icon: const Icon(Icons.close),
+                        onPressed: () => c.ref.remove(),
+                      ),
+                    ]),
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]);
+}
+
+class Partager extends StatelessWidget {
+  const Partager({super.key});
+  static const message =
+      'Essaie RépareToi pour régler tes problèmes informatiques : https://reparetoi.netlify.app/';
+  @override
+  Widget build(BuildContext context) => Page('Recommander à un ami', [
+        const SelectableText(message),
+        const SizedBox(height: 12),
+        FilledButton(
+          onPressed: () async {
+            await Clipboard.setData(const ClipboardData(text: message));
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Message copié')));
+          },
+          child: const Text('Copier le message'),
+        ),
+        TextButton(
+          onPressed: () => launchUrl(Uri.parse(
+              'mailto:?subject=R%C3%A9pareToi&body=${Uri.encodeComponent(message)}')),
+          child: const Text('Envoyer par courriel'),
+        ),
+      ]);
+}
+
+class ListeTech extends StatelessWidget {
+  final String mode;
+  const ListeTech(this.mode, {super.key});
+
+  static const titres = {
+    'cours': 'Demandes en cours',
+    'distance': 'Soutien à distance',
+    'faites': 'Demandes faites',
+    'corriges': 'Problèmes corrigés',
+  };
+
+  bool garder(DataSnapshot d) {
+    final fini = d.child('statut').value == 'Terminée';
+    return switch (mode) {
+      'cours' => !fini,
+      'distance' => !fini && d.child('type').value == 'à distance',
+      _ => fini,
+    };
+  }
+
+  Future<void> terminer(BuildContext context, DataSnapshot d) async {
+    final solution = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Qu’est-ce qui a corrigé le problème ?'),
+        content: TextField(
+            controller: solution,
+            maxLines: 4,
+            decoration: const InputDecoration(
+                hintText: 'Sans nom ni mot de passe')),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Terminer')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await d.ref
+          .update({'statut': 'Terminée', 'solution': solution.text.trim()});
+    }
+  }
+
+  String lire(DataSnapshot d, String cle) => '${d.child(cle).value ?? ''}';
+
+  @override
+  Widget build(BuildContext context) => Page(titres[mode]!, [
+        if (mode == 'distance')
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.info),
+              title: Text('Assistance rapide de Windows'),
+              subtitle: Text(
+                  'Ctrl + Windows + Q sur les deux ordinateurs. Contacte le client toi-même et obtiens son accord avant de prendre le contrôle.'),
+            ),
+          ),
+        StreamBuilder(
+          stream: base('demandes').onValue,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Accès refusé.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final liste = [
+              for (final client in snap.data!.snapshot.children)
+                for (final d in client.children)
+                  if (garder(d)) d
+            ];
+            if (liste.isEmpty) return const Text('Rien pour le moment.');
+            return Column(children: [
+              for (final d in liste)
+                Card(
+                  child: ListTile(
+                    title: Text(mode == 'corriges'
+                        ? lire(d, 'service')
+                        : '${lire(d, 'service')} : ${lire(d, 'statut')}'),
+                    subtitle: Text(mode == 'corriges'
+                        ? 'Problème : ${lire(d, 'description')}\nSolution : ${lire(d, 'solution')}'
+                        : '${lire(d, 'date')} · ${lire(d, 'type')}\n${lire(d, 'nom')} · ${lire(d, 'contact')}\n${lire(d, 'description')}'),
+                    trailing: mode == 'cours' || mode == 'distance'
+                        ? PopupMenuButton<String>(
+                            onSelected: (v) => v == 'Terminée'
+                                ? terminer(context, d)
+                                : d.ref.update({'statut': v}),
+                            itemBuilder: (_) => [
+                              for (final v in ['En cours', 'Terminée'])
+                                PopupMenuItem(value: v, child: Text(v)),
+                            ],
+                          )
+                        : null,
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]);
 }
