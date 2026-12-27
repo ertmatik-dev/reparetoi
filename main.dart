@@ -164,18 +164,7 @@ class Accueil extends StatelessWidget {
         ),
         const Bonjour(),
         const BandeauAnnonce(),
-        StreamBuilder(
-          stream: firebaseOk ? FirebaseAuth.instance.authStateChanges() : null,
-          builder: (context, snap) => FilledButton.icon(
-            style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(52)),
-            icon: const Icon(Icons.account_circle),
-            label: Text(snap.data == null || snap.data!.isAnonymous
-                ? 'Connexion'
-                : 'Mon compte'),
-            onPressed: () => aller(context, const Compte()),
-          ),
-        ),
+        const BoutonsCompte(),
         const BandeauTech(),
         const AlerteDemandes(),
         const MesMessages(),
@@ -1691,11 +1680,7 @@ class _CompteState extends State<Compte> {
                   ),
                 TextButton(
                   onPressed: () async {
-                    await base('techs/${u.uid}')
-                        .remove()
-                        .catchError((_) {});
-                    await FirebaseAuth.instance.signOut();
-                    await FirebaseAuth.instance.signInAnonymously();
+                    await deconnecter();
                   },
                   child: const Text('Se déconnecter'),
                 ),
@@ -3381,6 +3366,11 @@ class _MonDossierState extends State<MonDossier> {
             ]);
           },
         ),
+        const Divider(height: 32),
+        option(context, Icons.engineering, 'Devenir technicien',
+            const Devenir()),
+        option(context, Icons.share, 'Recommander l’application à un ami',
+            const Partager()),
       ]);
 }
 
@@ -4233,6 +4223,67 @@ class Bonjour extends StatelessWidget {
             );
           },
         );
+      },
+    );
+  }
+}
+
+Future<void> deconnecter() async {
+  final auth = FirebaseAuth.instance;
+  final uid = auth.currentUser?.uid;
+  if (uid != null) {
+    await base('techs/$uid').remove().catchError((_) {});
+  }
+  await auth.signOut();
+  await auth.signInAnonymously();
+}
+
+class BoutonsCompte extends StatelessWidget {
+  const BoutonsCompte({super.key});
+
+  // Équipe ou courriel à valider : page avec les outils. Client : son dossier.
+  Future<void> monCompte(BuildContext context) async {
+    final equipe = await estEquipe();
+    if (!context.mounted) return;
+    final valide = FirebaseAuth.instance.currentUser?.emailVerified == true;
+    aller(context,
+        equipe || !valide ? const Compte() : const MonDossier());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = FilledButton.styleFrom(minimumSize: const Size(0, 52));
+    return StreamBuilder(
+      stream: firebaseOk ? FirebaseAuth.instance.authStateChanges() : null,
+      builder: (context, snap) {
+        if (monUid() == null) {
+          return FilledButton.icon(
+            style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(52)),
+            icon: const Icon(Icons.login),
+            label: const Text('Connexion'),
+            onPressed: () => aller(context, const Compte()),
+          );
+        }
+        return Row(children: [
+          Expanded(
+            child: FilledButton.icon(
+              style: style,
+              icon: const Icon(Icons.account_circle),
+              label: const Text('Mon compte'),
+              onPressed: () => monCompte(context),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
+              icon: const Icon(Icons.logout),
+              label: const Text('Déconnexion'),
+              onPressed: deconnecter,
+            ),
+          ),
+        ]);
       },
     );
   }
