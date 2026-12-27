@@ -102,6 +102,7 @@ class Page extends StatelessWidget {
                     const SizedBox(width: 8),
                     const Text('Version $version',
                         style: TextStyle(fontSize: 11, color: Colors.white70)),
+                    const AccesEquipe(),
                   ]))
                 : Text(titre)),
         floatingActionButton:
@@ -1666,23 +1667,7 @@ class _CompteState extends State<Compte> {
                 if (roleTech && !estTech)
                   const Text(
                       'Valide ton courriel pour accéder aux outils de technicien.'),
-                if (estTech) ...[
-                  option(context, Icons.chat, 'Messagerie',
-                      const Conversations()),
-                  option(context, Icons.pending_actions, 'Demandes en cours',
-                      const ListeTech('cours')),
-                  option(context, Icons.screen_share, 'Soutien à distance',
-                      const ListeTech('distance')),
-                  option(context, Icons.task_alt, 'Demandes faites',
-                      const ListeTech('faites')),
-                  option(context, Icons.build_circle,
-                      'Liste des problèmes corrigés',
-                      const ListeTech('corriges')),
-                  option(context, Icons.event, 'Rendez-vous des clients',
-                      const RendezVousEquipe()),
-                  option(context, Icons.post_add, 'Ajouter dans Apprendre',
-                      const Conseils()),
-                ],
+                if (estTech) ...outilsTech(context),
                 if (estTech || estAdmin)
                   FilledButton.tonal(
                     onPressed: () => aller(context, const EspaceTech()),
@@ -4187,14 +4172,7 @@ class Donnees extends StatelessWidget {
 }
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
-const nouveautes = <String>{
-  'Mes appareils',
-  'Mes rendez-vous',
-  'Rappels d’entretien',
-  'Mes rapports et factures',
-  'Bilan de santé',
-  'Rendez-vous des clients',
-};
+const nouveautes = <String>{};
 
 class Nouveau extends StatelessWidget {
   const Nouveau({super.key});
@@ -5075,6 +5053,89 @@ class AlerteSuivi extends StatelessWidget {
               },
             );
           },
+        );
+      },
+    );
+  }
+}
+
+List<Widget> outilsTech(BuildContext context) => [
+                  option(context, Icons.chat, 'Messagerie',
+                      const Conversations()),
+                  option(context, Icons.pending_actions, 'Demandes en cours',
+                      const ListeTech('cours')),
+                  option(context, Icons.screen_share, 'Soutien à distance',
+                      const ListeTech('distance')),
+                  option(context, Icons.task_alt, 'Demandes faites',
+                      const ListeTech('faites')),
+                  option(context, Icons.build_circle,
+                      'Liste des problèmes corrigés',
+                      const ListeTech('corriges')),
+                  option(context, Icons.event, 'Rendez-vous des clients',
+                      const RendezVousEquipe()),
+                  option(context, Icons.post_add, 'Ajouter dans Apprendre',
+                      const Conseils()),
+    ];
+
+class PanneauTech extends StatelessWidget {
+  const PanneauTech({super.key});
+  @override
+  Widget build(BuildContext context) => Page('Panneau technicien', [
+        ...outilsTech(context),
+        const SizedBox(height: 12),
+        FilledButton.tonal(
+          onPressed: () => aller(context, const EspaceTech()),
+          child: const Text('Ma disponibilité'),
+        ),
+      ]);
+}
+
+// Boutons à côté du logo, selon les droits du compte connecté.
+class AccesEquipe extends StatelessWidget {
+  const AccesEquipe({super.key});
+
+  Widget bouton(BuildContext context, IconData i, String titre, Widget page) =>
+      Padding(
+        padding: const EdgeInsets.only(left: 8),
+        child: OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              visualDensity: VisualDensity.compact),
+          icon: Icon(i, size: 18),
+          label: Text(titre),
+          onPressed: () => aller(context, page),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, _) {
+        final uid = monUid();
+        if (uid == null) return const SizedBox.shrink();
+        return FutureBuilder(
+          key: ValueKey('admin $uid'),
+          future: base('admins/$uid').get(),
+          builder: (context, admin) => StreamBuilder(
+            key: ValueKey('profil $uid'),
+            stream: base('users/$uid').onValue,
+            builder: (context, profil) {
+              final p = profil.data?.snapshot;
+              final tech = p?.child('role').value == 'tech' &&
+                  p?.child('actif').value != false &&
+                  FirebaseAuth.instance.currentUser?.emailVerified == true;
+              return Row(mainAxisSize: MainAxisSize.min, children: [
+                if (admin.data?.value == true)
+                  bouton(context, Icons.admin_panel_settings, 'Admin',
+                      const PanelAdmin()),
+                if (tech)
+                  bouton(context, Icons.engineering, 'Technicien',
+                      const PanneauTech()),
+              ]);
+            },
+          ),
         );
       },
     );
