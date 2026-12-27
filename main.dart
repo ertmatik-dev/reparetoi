@@ -175,6 +175,7 @@ class Accueil extends StatelessWidget {
         ),
         const BandeauTech(),
         const AlerteDemandes(),
+        const MesMessages(),
         const SizedBox(height: 12),
         const InfosDuJour(),
         const Recherche(),
@@ -677,6 +678,7 @@ class _FormulaireState extends State<Formulaire> {
         final uid = FirebaseAuth.instance.currentUser!.uid;
         final t = 'Demande de ${nom.text.trim()} : ${texte.text.trim()}';
         await base('chats/$uid/messages').push().set({
+        'date': ServerValue.timestamp,
           'texte': t.length > 1000 ? t.substring(0, 1000) : t,
           'de': 'client',
         });
@@ -1551,10 +1553,8 @@ class _CompteState extends State<Compte> {
                   const Text('Courriel validé ✔'),
                 if (!actif) const Text('Ce compte est désactivé.'),
                 if (actif && !roleTech && !estAdmin) ...[
-                  option(context, Icons.pending_actions,
-                      'Statut de ma demande', const Statut()),
-                  option(context, Icons.history, 'Mes demandes',
-                      const MesDemandes()),
+                  option(context, Icons.account_circle,
+                      'Mon compte et mes demandes', const MonDossier()),
                   option(context, Icons.engineering, 'Devenir technicien',
                       const Devenir()),
                   option(context, Icons.share,
@@ -1564,7 +1564,7 @@ class _CompteState extends State<Compte> {
                   const Text(
                       'Valide ton courriel pour accéder aux outils de technicien.'),
                 if (estTech) ...[
-                  option(context, Icons.chat, 'Messages en direct',
+                  option(context, Icons.chat, 'Messagerie',
                       const Conversations()),
                   option(context, Icons.pending_actions, 'Demandes en cours',
                       const ListeTech('cours')),
@@ -1614,7 +1614,7 @@ class PanelAdmin extends StatelessWidget {
         option(context, Icons.people, 'Utilisateurs', const Utilisateurs()),
         option(context, Icons.campaign, 'Bannière « À savoir »',
             const AnnonceAdmin()),
-        option(context, Icons.chat, 'Messages en direct',
+        option(context, Icons.chat, 'Messagerie',
             const Conversations()),
         option(context, Icons.update, 'Infos du jour', const InfosAdmin()),
         option(context, Icons.tips_and_updates, 'Fiches « Apprendre »',
@@ -1685,6 +1685,7 @@ class Utilisateurs extends StatelessWidget {
                                   : Colors.grey),
                           title: Text('${d.child('nom').value}'),
                           subtitle: Text('${d.child('email').value}\n'
+                              '${d.child('telephone').value ?? 'Aucun téléphone'}\n'
                               '${enLigne.contains(d.key) ? 'En ligne' : 'Hors ligne'}\n'
                               'Dernière connexion : ${quand(d.child('derniere').value)}'),
                           trailing: IconButton(
@@ -1693,6 +1694,11 @@ class Utilisateurs extends StatelessWidget {
                             onPressed: () => showDialog(
                                 context: context, builder: (_) => Fiche(d)),
                           ),
+                        ),
+                        TextButton.icon(
+                          icon: const Icon(Icons.mail),
+                          label: const Text('Envoyer un message'),
+                          onPressed: () => ecrireAuClient(context, d.key!),
                         ),
                         SegmentedButton<String>(
                           segments: const [
@@ -1914,6 +1920,11 @@ class Demandes extends StatelessWidget {
                 for (final d in client.children)
                   Card(
                     child: ListTile(
+                      leading: IconButton(
+                        tooltip: 'Écrire au client',
+                        icon: const Icon(Icons.mail),
+                        onPressed: () => ecrireAuClient(context, client.key!),
+                      ),
                       title: Text(
                           '${d.child('service').value} : ${d.child('statut').value}'),
                       subtitle: Text(
@@ -1922,6 +1933,9 @@ class Demandes extends StatelessWidget {
                       trailing: PopupMenuButton<String>(
                         onSelected: (v) async => d.ref.update({
                           'statut': v,
+                          if (v == 'En cours')
+                            'dateEnCours': ServerValue.timestamp,
+                          if (v == 'Terminée') 'dateFin': ServerValue.timestamp,
                           if (v == 'Terminée') ...await signature(),
                         }),
                         itemBuilder: (_) => [
@@ -2101,6 +2115,7 @@ class ListeTech extends StatelessWidget {
           .update({
         'statut': 'Terminée',
         'solution': solution.text.trim(),
+        'dateFin': ServerValue.timestamp,
         ...await signature(),
       });
     }
@@ -2141,12 +2156,23 @@ class ListeTech extends StatelessWidget {
                         ? 'Problème : ${lire(d, 'description')}\nSolution : ${lire(d, 'solution')}\n${corrigePar(d)}'
                         : '${lire(d, 'date')} · ${lire(d, 'type')}\n${lire(d, 'nom')} · ${lire(d, 'contact')}\n${lire(d, 'description')}'
                             '${mode == 'faites' ? '\n${corrigePar(d)}' : ''}'),
+                    leading: mode == 'corriges'
+                        ? null
+                        : IconButton(
+                            tooltip: 'Écrire au client',
+                            icon: const Icon(Icons.mail),
+                            onPressed: () => ecrireAuClient(
+                                context, d.ref.parent!.key!),
+                          ),
                     trailing: mode == 'cours' || mode == 'distance'
                         ? PopupMenuButton<String>(
                             onSelected: (v) => v == 'Terminée'
                                 ? terminer(context, d)
-                                : signature().then((moi) =>
-                                    d.ref.update({'statut': v, ...moi})),
+                                : signature().then((moi) => d.ref.update({
+                                      'statut': v,
+                                      'dateEnCours': ServerValue.timestamp,
+                                      ...moi,
+                                    })),
                             itemBuilder: (_) => [
                               for (final v in ['En cours', 'Terminée'])
                                 PopupMenuItem(value: v, child: Text(v)),
@@ -2473,10 +2499,31 @@ class Clavardage extends StatefulWidget {
 class _ClavardageState extends State<Clavardage> {
   final texte = TextEditingController();
   late final flux = base('chats/${widget.uid}/messages').onValue;
+  StreamSubscription<DatabaseEvent>? lecture;
   String erreur = '';
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.technicien) return;
+    // Le client qui ouvre la messagerie marque les messages comme lus.
+    lecture = base('chats/${widget.uid}/messages').onValue.listen((e) {
+      var dernier = 0;
+      for (final m in e.snapshot.children) {
+        final date = m.child('date').value;
+        if (m.child('de').value == 'tech' && date is int && date > dernier) {
+          dernier = date;
+        }
+      }
+      if (dernier > 0) {
+        base('chats/${widget.uid}/lu').set(dernier).catchError((_) {});
+      }
+    }, onError: (_) {});
+  }
+
+  @override
   void dispose() {
+    lecture?.cancel();
     texte.dispose();
     super.dispose();
   }
@@ -2486,6 +2533,7 @@ class _ClavardageState extends State<Clavardage> {
     if (m.isEmpty) return;
     try {
       await base('chats/${widget.uid}/messages').push().set({
+        'date': ServerValue.timestamp,
         'texte': m,
         'de': widget.technicien ? 'tech' : 'client',
       });
@@ -2497,7 +2545,7 @@ class _ClavardageState extends State<Clavardage> {
   }
 
   @override
-  Widget build(BuildContext context) => Page('Clavardage', [
+  Widget build(BuildContext context) => Page('Messagerie', [
         const Text('N’écris aucun mot de passe ni code de vérification.'),
         StreamBuilder(
           stream: flux,
@@ -2536,13 +2584,16 @@ class _ClavardageState extends State<Clavardage> {
 class Conversations extends StatelessWidget {
   const Conversations({super.key});
   @override
-  Widget build(BuildContext context) => Page('Messages en direct', [
+  Widget build(BuildContext context) => Page('Messagerie', [
         StreamBuilder(
           stream: base('chats').onValue,
           builder: (context, snap) {
             if (snap.hasError) return const Text('Accès refusé.');
             if (!snap.hasData) return const LinearProgressIndicator();
-            final liste = snap.data!.snapshot.children.toList();
+            final liste = [
+              for (final c in snap.data!.snapshot.children)
+                if (c.child('messages').children.isNotEmpty) c
+            ];
             if (liste.isEmpty) return const Text('Aucun message.');
             return Column(children: [
               for (final c in liste)
@@ -2974,4 +3025,233 @@ class EcranBloque extends StatelessWidget {
           ),
         ),
       );
+}
+
+void ecrireAuClient(BuildContext context, String uid) =>
+    aller(context, Clavardage(uid, technicien: true));
+
+class MesMessages extends StatelessWidget {
+  const MesMessages({super.key});
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, _) {
+        final uid = FirebaseAuth.instance.currentUser?.uid;
+        if (uid == null) return const SizedBox.shrink();
+        return StreamBuilder(
+          key: ValueKey(uid),
+          stream: base('chats/$uid').onValue,
+          builder: (context, snap) {
+            final chat = snap.data?.snapshot;
+            if (chat == null) return const SizedBox.shrink();
+            final lu = chat.child('lu').value;
+            var recus = 0, nouveaux = 0;
+            for (final m in chat.child('messages').children) {
+              if (m.child('de').value != 'tech') continue;
+              recus++;
+              final date = m.child('date').value;
+              if (date is int && date > (lu is int ? lu : 0)) nouveaux++;
+            }
+            if (recus == 0) return const SizedBox.shrink();
+            return Card(
+              color: nouveaux > 0 ? Colors.indigo.shade900 : null,
+              child: ListTile(
+                leading: Badge(
+                  isLabelVisible: nouveaux > 0,
+                  label: Text('$nouveaux'),
+                  child: const Icon(Icons.mail, size: 32),
+                ),
+                title: Text(nouveaux == 0
+                    ? 'Mes messages'
+                    : nouveaux == 1
+                        ? 'Nouveau message d’un technicien'
+                        : '$nouveaux nouveaux messages d’un technicien'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => aller(context, Clavardage(uid)),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class MonDossier extends StatefulWidget {
+  const MonDossier({super.key});
+  @override
+  State<MonDossier> createState() => _MonDossierState();
+}
+
+class _MonDossierState extends State<MonDossier> {
+  final nom = TextEditingController();
+  final telephone = TextEditingController();
+  late final email = TextEditingController(
+      text: FirebaseAuth.instance.currentUser?.email ?? '');
+  final uid = FirebaseAuth.instance.currentUser!.uid;
+  late final flux = base('demandes/$uid').onValue;
+  String message = '';
+
+  @override
+  void initState() {
+    super.initState();
+    charger();
+  }
+
+  Future<void> charger() async {
+    try {
+      final p = await base('users/$uid').get();
+      // Après un changement de courriel validé, on met le profil à jour.
+      final actuel = FirebaseAuth.instance.currentUser?.email;
+      if (p.exists && actuel != null && p.child('email').value != actuel) {
+        await base('users/$uid/email').set(actuel);
+      }
+      if (!mounted) return;
+      nom.text = '${p.child('nom').value ?? ''}';
+      telephone.text = '${p.child('telephone').value ?? ''}';
+    } catch (_) {
+      if (mounted) setState(() => message = 'Profil impossible à charger.');
+    }
+  }
+
+  @override
+  void dispose() {
+    nom.dispose();
+    telephone.dispose();
+    email.dispose();
+    super.dispose();
+  }
+
+  Future<void> enregistrerProfil() async {
+    final u = FirebaseAuth.instance.currentUser!;
+    final n = nom.text.trim(), c = email.text.trim();
+    if (n.isEmpty || !c.contains('@')) {
+      setState(() => message = 'Écris ton nom et un courriel valide.');
+      return;
+    }
+    try {
+      await base('users/$uid')
+          .update({'nom': n, 'telephone': telephone.text.trim()});
+      var texte = 'Modifications enregistrées ✔';
+      if (c != u.email) {
+        await u.verifyBeforeUpdateEmail(c);
+        texte = 'Un lien a été envoyé à $c. Clique dessus pour confirmer, '
+            'puis reconnecte-toi avec le nouveau courriel.';
+      }
+      if (mounted) setState(() => message = texte);
+    } catch (e) {
+      final code = e is FirebaseException ? e.code : '$e';
+      if (mounted) {
+        setState(() => message = code == 'requires-recent-login'
+            ? 'Pour changer le courriel, déconnecte-toi, reconnecte-toi et recommence.'
+            : code == 'email-already-in-use'
+                ? 'Ce courriel est déjà utilisé.'
+                : 'L’enregistrement a échoué. Code : $code');
+      }
+    }
+  }
+
+  Future<void> motDePasse() async {
+    try {
+      final c = FirebaseAuth.instance.currentUser!.email!;
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: c);
+      if (mounted) {
+        setState(() => message = 'Courriel envoyé à $c pour changer le mot de passe.');
+      }
+    } catch (_) {
+      if (mounted) setState(() => message = 'Courriel non envoyé.');
+    }
+  }
+
+  String quand(Object? v) {
+    if (v is! int) return '';
+    final d = DateTime.fromMillisecondsSinceEpoch(v);
+    String n(int x) => x.toString().padLeft(2, '0');
+    return '${d.year}-${n(d.month)}-${n(d.day)} à ${d.hour} h ${n(d.minute)}';
+  }
+
+  Widget etape(String titre, bool faite, [String detail = '']) => ListTile(
+        dense: true,
+        leading: Icon(
+            faite ? Icons.check_circle : Icons.radio_button_unchecked,
+            color: faite ? Colors.green : Colors.grey),
+        title: Text(titre),
+        subtitle: detail.isEmpty ? null : Text(detail),
+      );
+
+  Widget demande(DataSnapshot d) {
+    String lire(String cle) => '${d.child(cle).value ?? ''}';
+    final statut = lire('statut');
+    final fini = statut == 'Terminée';
+    return Card(
+      child: ExpansionTile(
+        leading: Icon(fini ? Icons.task_alt : Icons.pending_actions,
+            color: fini ? Colors.green : Colors.orange),
+        title: Text(lire('service')),
+        subtitle: Text('${fini ? 'Corrigé' : statut} · ${lire('date')}'),
+        childrenPadding: const EdgeInsets.all(12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Problème : ${lire('description')}'),
+          Text('Contact : ${lire('moyen')} ${lire('contact')}'),
+          Text('Type : ${lire('type')}'),
+          const SizedBox(height: 8),
+          const Text('Suivi', style: TextStyle(fontWeight: FontWeight.bold)),
+          etape('Demande reçue', true, lire('date')),
+          etape('Prise en charge par un technicien', statut != 'Reçue',
+              quand(d.child('dateEnCours').value)),
+          etape('Problème corrigé', fini, quand(d.child('dateFin').value)),
+          if (fini && lire('solution').isNotEmpty)
+            Text('Solution : ${lire('solution')}'),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Mon compte', [
+        TextField(
+            controller: nom,
+            decoration: const InputDecoration(labelText: 'Nom')),
+        TextField(
+            controller: telephone,
+            keyboardType: TextInputType.phone,
+            decoration: const InputDecoration(labelText: 'Téléphone')),
+        TextField(
+            controller: email,
+            keyboardType: TextInputType.emailAddress,
+            decoration: const InputDecoration(labelText: 'Courriel')),
+        const SizedBox(height: 12),
+        FilledButton(
+            onPressed: enregistrerProfil,
+            child: const Text('Enregistrer les modifications')),
+        TextButton(
+            onPressed: motDePasse,
+            child: const Text('Changer mon mot de passe')),
+        if (message.isNotEmpty) Card(child: ListTile(title: Text(message))),
+        const Divider(height: 32),
+        const Text('Mes demandes',
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+        StreamBuilder(
+          stream: flux,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Accès refusé.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final liste =
+                snap.data!.snapshot.children.toList().reversed.toList();
+            if (liste.isEmpty) {
+              return const Text('Aucune demande avec ce compte.');
+            }
+            final corriges = liste
+                .where((d) => d.child('statut').value == 'Terminée')
+                .length;
+            return Column(children: [
+              Text('En cours : ${liste.length - corriges} · Corrigées : $corriges'),
+              for (final d in liste) demande(d),
+            ]);
+          },
+        ),
+      ]);
 }
