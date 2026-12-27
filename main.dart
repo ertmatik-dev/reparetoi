@@ -85,7 +85,9 @@ class Page extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
             title: titre == 'RépareToi'
-                ? Row(mainAxisSize: MainAxisSize.min, children: [
+                ? FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Image.memory(base64Decode(logoPng),
                         width: 40, height: 40,
                         filterQuality: FilterQuality.medium),
@@ -99,12 +101,9 @@ class Page extends StatelessWidget {
                               style: TextStyle(color: Color(0xFF00E5FF))),
                         ])),
                     const SizedBox(width: 8),
-                    const Flexible(
-                      child: Text('Version $version',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11, color: Colors.white70)),
-                    ),
-                  ])
+                    const Text('Version $version',
+                        style: TextStyle(fontSize: 11, color: Colors.white70)),
+                  ]))
                 : Text(titre)),
         floatingActionButton:
             titre == 'Messagerie' ? null : const BoutonChat(),
@@ -118,7 +117,8 @@ class Page extends StatelessWidget {
         body: SafeArea(
             child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 800),
+            constraints: BoxConstraints(
+                maxWidth: MediaQuery.sizeOf(context).width >= 1200 ? 1100 : 800),
             child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                 children: [
@@ -276,16 +276,28 @@ class Tuile extends StatelessWidget {
                   : nom == 'Top 10 Windows'
                       ? const TopWindows()
                       : Solutions(nom)),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icone, size: 56, color: cyan),
-              const SizedBox(height: 12),
-              Text(nom,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.bold)),
-            ],
+          child: LayoutBuilder(
+            builder: (context, place) => Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icone,
+                      size: (place.maxWidth * 0.3).clamp(28.0, 56.0),
+                      color: cyan),
+                  SizedBox(height: place.maxWidth < 150 ? 6 : 12),
+                  Flexible(
+                    child: Text(nom,
+                        textAlign: TextAlign.center,
+                        overflow: TextOverflow.fade,
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: place.maxWidth < 150 ? 12 : 14,
+                            fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -4265,24 +4277,27 @@ class BoutonsCompte extends StatelessWidget {
             onPressed: () => aller(context, const Compte()),
           );
         }
+        final compte = FilledButton.icon(
+          style: style,
+          icon: const Icon(Icons.account_circle),
+          label: const Text('Mon compte'),
+          onPressed: () => monCompte(context),
+        );
+        final sortie = OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
+          icon: const Icon(Icons.logout),
+          label: const Text('Déconnexion'),
+          onPressed: deconnecter,
+        );
+        if (MediaQuery.sizeOf(context).width < 380) {
+          return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [compte, const SizedBox(height: 8), sortie]);
+        }
         return Row(children: [
-          Expanded(
-            child: FilledButton.icon(
-              style: style,
-              icon: const Icon(Icons.account_circle),
-              label: const Text('Mon compte'),
-              onPressed: () => monCompte(context),
-            ),
-          ),
+          Expanded(child: compte),
           const SizedBox(width: 12),
-          Expanded(
-            child: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
-              icon: const Icon(Icons.logout),
-              label: const Text('Déconnexion'),
-              onPressed: deconnecter,
-            ),
-          ),
+          Expanded(child: sortie),
         ]);
       },
     );
