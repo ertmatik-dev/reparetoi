@@ -162,6 +162,7 @@ class Accueil extends StatelessWidget {
             ],
           ),
         ),
+        const Bonjour(),
         const BandeauAnnonce(),
         StreamBuilder(
           stream: firebaseOk ? FirebaseAuth.instance.authStateChanges() : null,
@@ -1294,6 +1295,11 @@ DatabaseReference base(String chemin) => FirebaseDatabase.instance.ref(chemin);
 Future<void> compter() async {
   try {
     final auth = FirebaseAuth.instance;
+    try {
+      await auth.setPersistence(Persistence.LOCAL);
+    } catch (_) {
+      // Hors du web, la session est déjà conservée.
+    }
     await auth.authStateChanges().first;
     if (auth.currentUser == null) await auth.signInAnonymously();
     DatabaseReference? ici;
@@ -4195,4 +4201,39 @@ class Nouveau extends StatelessWidget {
                 fontSize: 10,
                 fontWeight: FontWeight.bold)),
       );
+}
+
+class Bonjour extends StatelessWidget {
+  const Bonjour({super.key});
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, _) {
+        final uid = monUid();
+        if (uid == null) return const SizedBox.shrink();
+        return StreamBuilder(
+          key: ValueKey(uid),
+          stream: base('users/$uid/nom').onValue,
+          builder: (context, snap) {
+            // On attend le nom pour éviter un « Bonjour » qui clignote.
+            if (!snap.hasData && !snap.hasError) {
+              return const SizedBox.shrink();
+            }
+            final nom = '${snap.data?.snapshot.value ?? ''}'.trim();
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Text(
+                '${nom.isEmpty ? 'Bonjour' : 'Bonjour $nom'}, comment RépareToi peut-il t’être utile aujourd’hui ?',
+                textAlign: TextAlign.center,
+                style:
+                    const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
 }
