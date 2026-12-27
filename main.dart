@@ -106,6 +106,8 @@ class Page extends StatelessWidget {
                     ),
                   ])
                 : Text(titre)),
+        floatingActionButton:
+            titre == 'Messagerie' ? null : const BoutonChat(),
         bottomNavigationBar: const SafeArea(
           child: Padding(
             padding: EdgeInsets.all(8),
@@ -118,7 +120,7 @@ class Page extends StatelessWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 800),
             child: ListView(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                 children: [
                   ...enfants,
                   if (Navigator.canPop(context)) ...[
@@ -148,10 +150,7 @@ class Accueil extends StatelessWidget {
             onSelected: (v) {
               if (v == 'joindre') aller(context, const Joindre());
               if (v == 'conf') aller(context, const Confidentialite());
-              if (v == 'avis') {
-                ecrire('Mon avis sur RépareToi',
-                    'Ce que j’ai aimé :\nCe qui m’a bloqué :\n');
-              }
+              if (v == 'avis') aller(context, const DonnerAvis());
             },
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'joindre', child: Text('Nous joindre')),
@@ -176,6 +175,7 @@ class Accueil extends StatelessWidget {
         const BandeauTech(),
         const AlerteDemandes(),
         const MesMessages(),
+        const AlerteAvis(),
         const SizedBox(height: 12),
         const InfosDuJour(),
         const Recherche(),
@@ -1182,7 +1182,7 @@ class Confidentialite extends StatelessWidget {
             'Responsable des renseignements personnels : $responsable, $courriel.\n\n'
             'Ce que nous recueillons : ton nom, ton courriel ou téléphone, la description du problème et les solutions consultées, seulement quand tu envoies une demande.\n\n'
             'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
-            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
+            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage et les avis, et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
             'Tes droits : tu peux demander l’accès, la correction ou la suppression de tes renseignements à $courriel. Tu peux aussi porter plainte à la Commission d’accès à l’information du Québec.\n\n'
@@ -1713,6 +1713,7 @@ class Utilisateurs extends StatelessWidget {
                           onSelectionChanged: (v) =>
                               changer(context, d, {'role': v.first}),
                         ),
+                        InterrupteurCoAdmin(d.key!),
                         SwitchListTile(
                           title: const Text('Bloquer l’accès'),
                           value: d.child('actif').value == false,
@@ -2500,6 +2501,17 @@ class _ClavardageState extends State<Clavardage> {
   final texte = TextEditingController();
   late final flux = base('chats/${widget.uid}/messages').onValue;
   StreamSubscription<DatabaseEvent>? lecture;
+  final prenom = TextEditingController();
+
+  Future<String> monNom() async {
+    final u = FirebaseAuth.instance.currentUser;
+    if (u == null || u.isAnonymous) return prenom.text.trim();
+    try {
+      return '${(await base('users/${u.uid}/nom').get()).value ?? ''}';
+    } catch (_) {
+      return '';
+    }
+  }
   String erreur = '';
 
   @override
@@ -2524,6 +2536,7 @@ class _ClavardageState extends State<Clavardage> {
   @override
   void dispose() {
     lecture?.cancel();
+    prenom.dispose();
     texte.dispose();
     super.dispose();
   }
@@ -2532,7 +2545,9 @@ class _ClavardageState extends State<Clavardage> {
     final m = texte.text.trim();
     if (m.isEmpty) return;
     try {
+      final nom = widget.technicien ? '' : await monNom();
       await base('chats/${widget.uid}/messages').push().set({
+        if (nom.isNotEmpty) 'nom': nom,
         'date': ServerValue.timestamp,
         'texte': m,
         'de': widget.technicien ? 'tech' : 'client',
@@ -2547,6 +2562,15 @@ class _ClavardageState extends State<Clavardage> {
   @override
   Widget build(BuildContext context) => Page('Messagerie', [
         const Text('N’écris aucun mot de passe ni code de vérification.'),
+        if (!widget.technicien) ...[
+          const BandeauTech(),
+          if (monUid() == null)
+            TextField(
+                controller: prenom,
+                maxLength: 40,
+                decoration: const InputDecoration(
+                    labelText: 'Ton prénom (facultatif)')),
+        ],
         StreamBuilder(
           stream: flux,
           builder: (context, snap) => Column(children: [
@@ -2600,7 +2624,7 @@ class Conversations extends StatelessWidget {
                 Card(
                   child: ListTile(
                     title: Text(
-                        '${c.child('messages').children.last.child('texte').value}'),
+                        '${nomDuChat(c)} : ${c.child('messages').children.last.child('texte').value}'),
                     subtitle: Text(
                         c.child('messages').children.last.child('de').value ==
                                 'client'
@@ -3254,4 +3278,346 @@ class _MonDossierState extends State<MonDossier> {
           },
         ),
       ]);
+}
+
+String nomDuChat(DataSnapshot c) {
+  var nom = 'Visiteur';
+  for (final m in c.child('messages').children) {
+    final n = m.child('nom').value;
+    if (n != null) nom = '$n';
+  }
+  return nom;
+}
+
+Future<bool> estEquipe() async {
+  final uid = monUid();
+  if (uid == null) return false;
+  try {
+    if ((await base('admins/$uid').get()).value == true) return true;
+    final p = await base('users/$uid').get();
+    return p.child('role').value == 'tech' &&
+        p.child('actif').value != false &&
+        FirebaseAuth.instance.currentUser?.emailVerified == true;
+  } catch (_) {
+    return false;
+  }
+}
+
+class BoutonChat extends StatefulWidget {
+  const BoutonChat({super.key});
+  @override
+  State<BoutonChat> createState() => _BoutonChatState();
+}
+
+class _BoutonChatState extends State<BoutonChat> {
+  Future<void> ouvrir(bool equipe) async {
+    if (equipe) {
+      aller(context, const Conversations());
+      return;
+    }
+    try {
+      final auth = FirebaseAuth.instance;
+      final uid = auth.currentUser?.uid ??
+          (await auth.signInAnonymously()).user!.uid;
+      if (mounted) aller(context, Clavardage(uid));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Clavardage indisponible pour le moment.')));
+      }
+    }
+  }
+
+  // Équipe : conversations en attente. Client : messages non lus.
+  int compter(DataSnapshot? d, bool equipe) {
+    if (d == null) return 0;
+    var n = 0;
+    if (equipe) {
+      for (final c in d.children) {
+        final m = c.child('messages').children;
+        if (m.isNotEmpty && m.last.child('de').value == 'client') n++;
+      }
+    } else {
+      final lu = d.child('lu').value;
+      for (final m in d.child('messages').children) {
+        final date = m.child('date').value;
+        if (m.child('de').value == 'tech' &&
+            date is int &&
+            date > (lu is int ? lu : 0)) {
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, _) {
+        final uid = FirebaseAuth.instance.currentUser?.uid;
+        return FutureBuilder(
+          key: ValueKey(uid),
+          future: estEquipe(),
+          builder: (context, e) {
+            final equipe = e.data == true;
+            return StreamBuilder(
+              key: ValueKey('$uid $equipe'),
+              stream: uid == null
+                  ? null
+                  : base(equipe ? 'chats' : 'chats/$uid').onValue,
+              builder: (context, snap) {
+                final n = compter(snap.data?.snapshot, equipe);
+                return FloatingActionButton.extended(
+                  heroTag: null,
+                  onPressed: () => ouvrir(equipe),
+                  icon: Badge(
+                    isLabelVisible: n > 0,
+                    label: Text('$n'),
+                    child: const Icon(Icons.chat),
+                  ),
+                  label: const Text('Chat'),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class DonnerAvis extends StatefulWidget {
+  const DonnerAvis({super.key});
+  @override
+  State<DonnerAvis> createState() => _DonnerAvisState();
+}
+
+class _DonnerAvisState extends State<DonnerAvis> {
+  final nom = TextEditingController();
+  final contact = TextEditingController();
+  final aime = TextEditingController();
+  final bloque_ = TextEditingController();
+  int note = 0;
+  bool enCours = false, envoye = false;
+  String erreur = '';
+
+  @override
+  void dispose() {
+    nom.dispose();
+    contact.dispose();
+    aime.dispose();
+    bloque_.dispose();
+    super.dispose();
+  }
+
+  Future<void> envoyer() async {
+    if (note == 0) {
+      setState(() => erreur = 'Choisis une note de 1 à 5 étoiles.');
+      return;
+    }
+    setState(() {
+      enCours = true;
+      erreur = '';
+    });
+    try {
+      if (!firebaseOk) throw 'hors service';
+      final auth = FirebaseAuth.instance;
+      if (auth.currentUser == null) await auth.signInAnonymously();
+      await base('avis').push().set({
+        'note': note,
+        'nom': nom.text.trim(),
+        'contact': contact.text.trim(),
+        'aime': aime.text.trim(),
+        'bloque': bloque_.text.trim(),
+        'date': ServerValue.timestamp,
+        'lu': false,
+      });
+      if (mounted) setState(() => envoye = true);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          enCours = false;
+          erreur = 'Ton avis n’a pas été envoyé. Réessaie plus tard.';
+        });
+      }
+    }
+  }
+
+  Widget champ(TextEditingController c, String titre,
+          {int lignes = 1, int max = 100}) =>
+      TextField(
+          controller: c,
+          maxLines: lignes,
+          maxLength: max,
+          decoration: InputDecoration(labelText: titre));
+
+  @override
+  Widget build(BuildContext context) => Page('Donner mon avis', [
+        if (envoye)
+          const Card(
+              child: ListTile(
+                  leading: Icon(Icons.check_circle, color: Colors.green),
+                  title: Text('Merci ! Ton avis a été envoyé.')))
+        else ...[
+          const Text('Ta note'),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            for (var i = 1; i <= 5; i++)
+              IconButton(
+                iconSize: 36,
+                tooltip: '$i sur 5',
+                icon: Icon(i <= note ? Icons.star : Icons.star_border,
+                    color: Colors.amber),
+                onPressed: () => setState(() => note = i),
+              ),
+          ]),
+          champ(aime, 'Ce que tu as aimé', lignes: 3, max: 1000),
+          champ(bloque_, 'Ce qui t’a bloqué', lignes: 3, max: 1000),
+          champ(nom, 'Ton nom (facultatif)'),
+          champ(contact, 'Courriel ou téléphone (facultatif)'),
+          const Text('N’écris aucun mot de passe.'),
+          if (erreur.isNotEmpty) Text(erreur),
+          const SizedBox(height: 12),
+          FilledButton(
+              onPressed: enCours ? null : envoyer,
+              child: const Text('Envoyer mon avis')),
+        ],
+      ]);
+}
+
+// Admin ou co-admin : seuls à pouvoir lire les avis.
+Future<bool> litLesAvis() async {
+  final uid = monUid();
+  if (uid == null) return false;
+  try {
+    if ((await base('admins/$uid').get()).value == true) return true;
+  } catch (_) {}
+  try {
+    return (await base('coadmins/$uid').get()).value == true &&
+        FirebaseAuth.instance.currentUser?.emailVerified == true;
+  } catch (_) {
+    return false;
+  }
+}
+
+class AlerteAvis extends StatelessWidget {
+  const AlerteAvis({super.key});
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, _) => FutureBuilder(
+        key: ValueKey(FirebaseAuth.instance.currentUser?.uid),
+        future: litLesAvis(),
+        builder: (context, droit) {
+          if (droit.data != true) return const SizedBox.shrink();
+          return StreamBuilder(
+            stream: base('avis').onValue,
+            builder: (context, snap) {
+              final n = (snap.data?.snapshot.children ??
+                      const <DataSnapshot>[])
+                  .where((a) => a.child('lu').value != true)
+                  .length;
+              return Card(
+                child: ListTile(
+                  leading: Badge(
+                    isLabelVisible: n > 0,
+                    label: Text('$n'),
+                    child: const Icon(Icons.rate_review, size: 32),
+                  ),
+                  title: const Text('Mes messages : avis reçus'),
+                  subtitle: Text(n == 0 ? 'Rien de nouveau' : '$n non lu(s)'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => aller(context, const AvisRecus()),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+class AvisRecus extends StatelessWidget {
+  const AvisRecus({super.key});
+
+  String quand(Object? v) {
+    if (v is! int) return '';
+    final d = DateTime.fromMillisecondsSinceEpoch(v);
+    String n(int x) => x.toString().padLeft(2, '0');
+    return '${d.year}-${n(d.month)}-${n(d.day)} à ${d.hour} h ${n(d.minute)}';
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Mes messages', [
+        StreamBuilder(
+          stream: base('avis').onValue,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Accès refusé.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final liste =
+                snap.data!.snapshot.children.toList().reversed.toList();
+            if (liste.isEmpty) return const Text('Aucun avis pour le moment.');
+            return Column(children: [
+              for (final a in liste)
+                Card(
+                  key: ValueKey(a.key),
+                  child: ExpansionTile(
+                    leading: Icon(
+                        a.child('lu').value == true
+                            ? Icons.drafts
+                            : Icons.mark_email_unread,
+                        color: a.child('lu').value == true
+                            ? Colors.grey
+                            : Colors.amber),
+                    title: Text(
+                        '${'★' * ((a.child('note').value as int?) ?? 0)}  '
+                        '${'${a.child('nom').value ?? ''}'.isEmpty ? 'Anonyme' : a.child('nom').value}'),
+                    subtitle: Text(quand(a.child('date').value)),
+                    onExpansionChanged: (ouvert) {
+                      if (ouvert && a.child('lu').value != true) {
+                        a.ref.update({'lu': true}).catchError((_) {});
+                      }
+                    },
+                    childrenPadding: const EdgeInsets.all(12),
+                    expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SelectableText('Aimé : ${a.child('aime').value ?? ''}\n\n'
+                          'Bloqué : ${a.child('bloque').value ?? ''}\n\n'
+                          'Contact : ${a.child('contact').value ?? ''}'),
+                    ],
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]);
+}
+
+class InterrupteurCoAdmin extends StatelessWidget {
+  final String uid;
+  const InterrupteurCoAdmin(this.uid, {super.key});
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+        stream: base('coadmins/$uid').onValue,
+        builder: (context, snap) => SwitchListTile(
+          title: const Text('Co-admin'),
+          subtitle: const Text('Peut lire les avis'),
+          value: snap.data?.snapshot.value == true,
+          onChanged: (v) async {
+            try {
+              await base('coadmins/$uid').set(v ? true : null);
+            } catch (e) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('La modification a échoué : $e')));
+              }
+            }
+          },
+        ),
+      );
 }
