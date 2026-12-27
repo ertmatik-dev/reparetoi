@@ -70,6 +70,8 @@ class App extends StatelessWidget {
       );
 }
 
+const version = '1.0-Beta';
+
 class Page extends StatelessWidget {
   final String titre;
   final List<Widget> enfants;
@@ -91,12 +93,18 @@ class Page extends StatelessWidget {
                               text: 'Toi',
                               style: TextStyle(color: Color(0xFF00E5FF))),
                         ])),
+                    const SizedBox(width: 8),
+                    const Flexible(
+                      child: Text('Version $version',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11, color: Colors.white70)),
+                    ),
                   ])
                 : Text(titre)),
         bottomNavigationBar: const SafeArea(
           child: Padding(
             padding: EdgeInsets.all(8),
-            child: Text('© 2026 RSL Informatique. Tous droits réservés.',
+            child: Text('© 2026 RSL Informatique. Tous droits réservés. · Version $version',
                 textAlign: TextAlign.center, style: TextStyle(fontSize: 11)),
           ),
         ),
@@ -202,6 +210,7 @@ const groupes = <String, List<Tuile>>{
   'Apprendre': [
     Tuile('Trucs et astuces', Icons.lightbulb),
     Tuile('Formation', Icons.school),
+    Tuile('Conseils des techniciens', Icons.tips_and_updates),
   ],
 };
 
@@ -237,7 +246,9 @@ class Tuile extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(22),
           onTap: () => aller(context,
-              nom == 'Formation'
+              nom == 'Conseils des techniciens'
+                  ? const Conseils()
+                  : nom == 'Formation'
                   ? const Formation()
                   : nom == 'Demander de l’aide'
                   ? const Contact('Question générale')
@@ -1548,6 +1559,8 @@ class _CompteState extends State<Compte> {
                   option(context, Icons.build_circle,
                       'Liste des problèmes corrigés',
                       const ListeTech('corriges')),
+                  option(context, Icons.post_add, 'Ajouter dans Apprendre',
+                      const Conseils()),
                 ],
                 if (estTech || estAdmin)
                   FilledButton.tonal(
@@ -1587,6 +1600,8 @@ class PanelAdmin extends StatelessWidget {
         option(context, Icons.chat, 'Messages en direct',
             const Conversations()),
         option(context, Icons.update, 'Infos du jour', const InfosAdmin()),
+        option(context, Icons.tips_and_updates, 'Fiches « Apprendre »',
+            const Conseils()),
         option(context, Icons.inbox, 'Demandes des clients',
             const Demandes()),
         option(context, Icons.engineering, 'Candidatures de technicien',
@@ -1842,9 +1857,13 @@ class Demandes extends StatelessWidget {
                       title: Text(
                           '${d.child('service').value} : ${d.child('statut').value}'),
                       subtitle: Text(
-                          '${d.child('date').value}\n${d.child('description').value}'),
+                          '${d.child('date').value}\n${d.child('description').value}'
+                          '${d.child('statut').value == 'Terminée' ? '\n${corrigePar(d)}' : ''}'),
                       trailing: PopupMenuButton<String>(
-                        onSelected: (v) => d.ref.update({'statut': v}),
+                        onSelected: (v) async => d.ref.update({
+                          'statut': v,
+                          if (v == 'Terminée') ...await signature(),
+                        }),
                         itemBuilder: (_) => [
                           for (final v in ['Reçue', 'En cours', 'Terminée'])
                             PopupMenuItem(value: v, child: Text(v)),
@@ -2019,7 +2038,11 @@ class ListeTech extends StatelessWidget {
     );
     if (ok == true) {
       await d.ref
-          .update({'statut': 'Terminée', 'solution': solution.text.trim()});
+          .update({
+        'statut': 'Terminée',
+        'solution': solution.text.trim(),
+        ...await signature(),
+      });
     }
   }
 
@@ -2055,17 +2078,15 @@ class ListeTech extends StatelessWidget {
                         ? lire(d, 'service')
                         : '${lire(d, 'service')} : ${lire(d, 'statut')}'),
                     subtitle: Text(mode == 'corriges'
-                        ? 'Problème : ${lire(d, 'description')}\nSolution : ${lire(d, 'solution')}'
-                        : '${lire(d, 'date')} · ${lire(d, 'type')}\n${lire(d, 'nom')} · ${lire(d, 'contact')}\n${lire(d, 'description')}'),
+                        ? 'Problème : ${lire(d, 'description')}\nSolution : ${lire(d, 'solution')}\n${corrigePar(d)}'
+                        : '${lire(d, 'date')} · ${lire(d, 'type')}\n${lire(d, 'nom')} · ${lire(d, 'contact')}\n${lire(d, 'description')}'
+                            '${mode == 'faites' ? '\n${corrigePar(d)}' : ''}'),
                     trailing: mode == 'cours' || mode == 'distance'
                         ? PopupMenuButton<String>(
                             onSelected: (v) => v == 'Terminée'
                                 ? terminer(context, d)
-                                : d.ref.update({
-                                    'statut': v,
-                                    'tech': FirebaseAuth
-                                        .instance.currentUser?.uid,
-                                  }),
+                                : signature().then((moi) =>
+                                    d.ref.update({'statut': v, ...moi})),
                             itemBuilder: (_) => [
                               for (final v in ['En cours', 'Terminée'])
                                 PopupMenuItem(value: v, child: Text(v)),
@@ -2633,3 +2654,226 @@ class AlerteDemandes extends StatelessWidget {
 
 const logoPng =
     'iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAAbG0lEQVR42u2deZRd1XXmf/vce99YqpJKCIEGEJpQMwgMZnAsRSR2VnCbhoYV9Qq4HQc77QmnTbAxbRK3O53Y7hDHbmwTG6+O2053O3jhBtuNY3c7DAJhjAzRxIyEhJAEQkiq6c33nt1/nPumqlelklQaqnTPWlfvPdVwX73vO3t/e5+9zxGObBhYZWBN2PifM1dlskP95xsrK4HzUXseyDxFcyLkQHySMcbQUJWiIEXQnYh5Bthsxa4tTZu+iVfXlJvfu8qHNRawh3s3OfyfW23g3giA3sXdWTvtCiN6LbACWChiDIACqNafJeNQPmKRBkCq1gKvAGutyv0lM/gI+7cMuK+u9uBeezgf8mEQYLVXBz7be8Fco+YjqN4oxswDQVFQS/0fEGm5jyTAjs8MNB9VYzYYxOAooai1OxH5jjXcXdq3fvdwbI4GAZqzfvbyfLYqtwrmj42YXsWCY6gFMc41JOMoDBtPLIMYIxis2n2ofr3Y5/01PF08VGswXgKYup/JTV9+lYj3VyLmHFUL2BDES2b38bASGoHxRQxgn7Vqbyse2PjT4ZgdKQE8IIKLg9x0+yVj5FPOr0cJ8CcSEcTzBVAbfbnQ598OT9ea2I09sw/i74myvefPy023DxtjPqUaWTSysZpPwD8x1KKPRlY1smL8T+dmRA9mey+Y68Bf7R2uBfCAKD/jgnNBfiLiLVQNwySMO/HDSBHfV41eAb26cGDjs2NZAjkY+Ip52IjMUmfyE/AnDQk836q+KdjfHosEMprgy/aeP8+o/xgiC0jAn5QkQDwf1e0R1d8sH3j2tU7C0HQI9YTFi9NGvR9LAv5klgY+GoUissAj+BFnnpmB1TJ80nudkjw5nf91I8HVic+f9CQwYEORYK5fSfXWyg894DB+Tju4AAd+dvqF13jG+1EC/tQThpG115T61v+kNWPYmqKVWbPOyRXC1GYRcyZqlSSjN1WGRYyo2u3TUvb8PXs2lVz+AI0BXm0AOxT6txnxFqBRlIA/pYZBo8iId9ZAWW5zQnC1qc98A2g+v3yWpsxLgkwDlSTJM/X8AIgqdlCqurRQ2LQ3FgmrDKAamI8a8XrA2gT8qakIwVojfo8G5qOOEKuMm+mzl+fyFfMiInMbq03JmJpaABHUvl5I61L2bCoaQHNVuUKMmRvP/gT8qawFsCrGm5OrmlUtIlCuB1GOoLQoGZPKCijY651fmHVOV74WPI+Yec3qk2RMcTEoqN1ZSOsy01Xz3obInAT8k0kMqiIyp6ti3u5bvJVGPKMaRnGBRzIm5GMWMKYx50ZUaInDwcmuY24ErIjvWQ1X+Iiem1TsTjDoUQSVClQrDmDPhzjgQuM6zzCEVApyudj4HhdPsMwXZalK/d0n44iAr1bQYhHpmoYsOAtZ+i+QxUvgjDPRrjwEARqGaGEQdr+GrluH/OpXEATHmAQiCojq2T4wJ755QoDDGZ4HtSo6UMDMnY//b96H955/hSxcgvakUD9Oumt7flVPAb7RCw89CDN6ndU4ljrASb45vorkEuQPf9brQB/SO4vMB2/Cv/b3YO5MNAStgg6EDm8TAy8SR2AWrAdPPBFX0R+ncEDI+6Kaj1mZ8GDc6RQD1qL9faSuvIbMx29GFs/HFkEPhM7fe4IxHipu5tfbY1RAPA8KEbrlZacDjr0GEFAEcj4iQYLoIYJfq6IK+Vv/nPQN70MjsPtrDljjETfvNKR1/NKtvFmLzXqwdRfs2uUIYI9b/i2VFHwcKvjVKpLJ0v3nXyH4rRXYvhBMPKtpQVo76m6wiqRAX34RBvuhu+dY+/+2kRDgUHx+FILv0/PFvyX4jbcT7asigd8+xcEl1M0wMtQf68TYvPl4zvyEAIdDAC2V6PncV0lf7sA3ge/UfZuAijOt9bbY4RZBDJRBn38WfP845QBajFqC7PhCPR3oJ/ev30/+ve9F91cRz2/MaGl5lDjmM8P+H+uSPyIKew7A9lcgSCUEOPFnvkHLZfwzFtHzR3+CFiPEeC6qq4NOE2xaSNB4HkYYYzD5ADPbgzd2o3vfPCEIkLiA8Zj+aoXu938Cb0YX0UANCbzx+Xzr2CE9PvZAmeiJp7B7thGte/qECboTAhxE9Wu5SHrZcvKrrkSHIsSYRogndIjz6o+Rgi8QGCr/6x6q//A97I5tUK0hQRCvASQicFLM/q7fXY3JB0QDVYzvY7U54YfjTmz9XYLPUvz87VR/dA+S70Jyecgfz1XAhACHFvbVangzTyV3yRVQVkRMQ93XXXcd/HrTndMDCnmP4t/8FZX7v4+ZdRrY6IQBPRGB4ySArZRIL11OcPppUIkQxIk+2xR+rQJQFIgsJusR/vMmyvd+DzNzFoS1IwO/vtroee5qZWBiAY5m4icie87FGB+stYjxmsa+U5Knbv89qPzsflcPkM1zSKWWIs0LHHHCEGo1d6mFdBZy2QnJICYEGG2ogu+TXrAMItzuXBrv0EUHEd/wBR46FBG+8AwE6UOf+fVikrDmXqczMGMGzJ0HixahS5aib18OW3ZgPnsb5PNHZF0SAow2rMVkcvgzZyO1GF/VuJVKscgIEiiKiIcWh9CBA4hnOKRqK1XIdyHnLUcWLYIly2DJUjjzTPSUmWg+JloGyE2HbKalj0cTAky0+ZdMDi83LS6kdmY/NgIjPvJGj53iSis9lyYed7jveWh/H8HHPol3042uniBw+4BpCIQK/fEucRkPTWchk4Vi0emCw5QEiQgcbTKiiOdjgnRT9LUJP2173QAgDPG6Mviz5zozPt5KO43vt3gZUgHpqyD7Q2QwQqrW3UeMy0KKQdLpCVlLSAgwJigWItue9tXRSSAIYi0mJaTf+W40rDUrgw+ScKJSRhachbf8AqSo4AdxfYHbHbTRx1+/v7UTElYmBBjVCwgahlApNWa4dFj4EdV2YoiHDllyv3sNweJz0MKQqwo+SIinxQKp9/0RpjcHtSgWne33NNoSKBSLLiowkhDgqEQAxsOWC0T9+xETJ3dagJDRSIBAGOF15Zh+6xeQVAYtDjpzbUxLmGdiYgi6dw/BtTcQXHcd9Lt0s3QgHApST0Pu2w/FgqtAOgI3kBBg1Ilp0GqF6u5XHW5WR6z6AS0rgC0EEQ8thKSXX0Dvl7+Df8Yi7IF9aGEIrVWhVkMrJbR/P1otk7nx4+T+7D/Hvl6aCadhySaJCSAe8OqrLlw0RwZhEgWMygBQtZRf2ohceU1zFrZa3JZVQJWYBI1iEIMOhaSXv41Tvnkvxf/7I8qPP0j0+k4Ia8i0HvxzLyB11XV4Fy1Hi9blF4yMTC61rjbWr80b3Wpjkgg6WvpPMUGa0ovriQZrGOOjw01tp1XAxu7uTtxpIUSCHF2/fwO5624gGiq4jdWzWejxXUHpQAjGuGJj1YbkU1qCiHoI6nnIQAgb1kM6nUQBRzMCkHSW8o4XKb+8GS/jWr5GisBOEUKLJjAGiSL0QA3KESabx3RNc2nl/hoUQxfWAah0KCxpEYFRhMmCbtiEvvyCI9ERRgIJAQ4aCdToe+iHcTgobSKwExE6kgNBPA8RQcLIXdZlDQXT4ut1pM9vKyuL39P/uQ+q1Qnp5ktcwEGSQfgBhWfXYQdLmEwWq9a1VMRNPho/1k22c9Xu5BRB2usEYlJ1uNEwnx8r/fqiU5yaJudhX9hB9E8/g3zXhCwGJRZgrPjculk/54Ofw+/KQxg1kjIjagFpzQhqW3FofQYbHSuf0CTSyHpDdVcghP/9bujvd2HlBIyEAGOEgVFxkLkf+FNmvGMVtlh1vlpHywq2PG+pFwA6+vXO1cTD3Ys2ikql28c+9AThA/fBtO4JayZJXEAn8D2fsH8fs6/+d5x61Q2E/VW3sjeiB2D0ELItKpAx6gcY2ULW9jyKMFkfu3sflS99Lq5JOPzVv4QA4wF/8ADTL72S+e+/jahQc+INOXgt4KjkGIUEw9Ef/jqyEBiwEaXPfQa761Vk2sS2kiUEaAXfeETFQfJnncvCj/8X18dnAU9cLYBIM8yPBaBpWSJurQscSQj3agRJZBQzUIsg7SOBMPT52wl/+Qgyvde1p03gOAYEEERMS5Kkmd1wJ82dGNvTiBhsrUzQPZPFn7iTINdNWGma/tFmskp7pq5Twai0RBUmJkEnaxHv2uHEZ3dANFhg6M9up/rgA8j0GRMO/lEngIiHtTWqlUGnjOOOGmsjQAhSOYwJUI2ON/qoRiiw+KNfJj9vAbVCBeN7HRJtHaDrmBFsSSnXuUOzoGzEt6oiaiEdID0elafWM3TH5wm3PIf0zDhqHcT+0QS/Uhkgk53OWUt+h9PnX0J22qmAUCi8yRuvreO1LY9SKfeRynSjNjqO+Au14hBLbvwSvRe+g9pQBeONBL8J/UGkoCqq1uX14yNgG/FW645hqnEZmSAZH7Ie4Z4DDH3r25Tu+z4aVpHu6Ue1fVzyMy7Uo2FOK5V+Fi/9l1y24mZmzFqIirOULp/tPoL9e7fy6zX/le3P/4x0pgc9Dp0y4vnUBvYx/6qbWPhvP0V1qAJ+c2cPcPup1jfXtzT3V7UijV0/6pdFkZSPZJ3FthGojVAU65YKUSOo70EApNzRm7WdOyg+9ADFf/wh4a5XMV3djZ1IjurfP9EEqM/8iy7+ECuuuI1IlWpYij8oiT8oRQW8VA7x4MkH/5pNv7ybdLYn1gXHEPyh/Zx6yVWcc9OdhLVq/B6lDdQRV50U8b4/Ns6oWGuRXEB556sMrX+U7DkX4506x4GZMg0i2VCJCv3U3txF5eVnKD+1hsqmp4j69iGZnCv3OkabRkyoCzDGo1weYMmSK1m16jbKlTIqiteyV07rFVVLYITLf+dWjPFY/9g3yORmHBMSiPEIiwN0L7yIZX/4RWwtjE8+Hkd+vcXH11fsNLKYwBANDbHrK7dQfOZJ/Omn4HXPcJXF6SzieaiNsOUS4b492P592GLBaaNsDtMzw834Y7hjyIQSILIhmUw3v3H5zdjQ1azVfWknr2nEYFWplkpc8q5bUIWNa+8inZt+VEkgxmCrJdLTZ3Peh7+Kn8kRVqvtfn/cuZbmHyeeYcfXPkvppQ0Ep85Fa1XCvrcI33rDubc4KSRiwPddEWjPjObmkcdhqxh/Ik1/tdLPWYvfwym9CylXixjT3DdneIxcnz0mNqG1UpnL3n0LCGx47C4yR4sEIk5wiuHcG79M/tR5VIvlRtNn/Q2KDluPH562a9N8Ef60NDv/7g76H/8pfs9MV/kDiB9AkBopGY8j6EeHALjGiflzLnWCN66Y1UbHZPNDpS1xIu5RlGqpzKXvugU4eiQQhFq5wHl/cAezzr2UylC5Ee61nqBl1Wkw1WERgAzL2YQRwfQ0ex64hzd//G387hnuqMXhQJ+gY8IWgxTFGI/urjkxuC11bdD+3LYveLhHFxvXYhJcuPImKsU+148/gaKvWjjAois/wRkrr6U2WMYYb0RhJ621/sPW49sWbMIIvytN/7rH2fXdv8DLTRtZNXSCjwnPA9QBpmV5s+M3dWSRMxPVUplL3+0swcbHJkYTiOdTHdrP3Euu5eyrP+lifWOaYXlrpnK0N9iy/59EFpNPU9y2le3f+DSIidvH7clJALdYEjE49DpGWpYyGecKGk0bK7ST4EjdgRiPWrGf3oWXsPyGv8BWw/qqfvtuXo33UK/0GEUIqiKBT9jfxytfu5lw8ABetuu4JrNOABfgFNOOXevQRi+dNny9jFIM0akoou4+6iQ4EncgxiOqlsj1zuPiD3wF38+6TZvq5V22pdyKzi5AaHVfWqcOW//2MxR3PO9M/yQEH8BLZU/7TxNFAd8L6B94jYXzr6C76zQiW3Mhj44eSo/6GGfZojBk/tkriaKIXVsfw09lxy+qxKA2xHg+l37wW/TMXUJYrjR39Wy19tJuzRR1uqRl7celbi1+PsUr3/0Ce9feRzCtt130nbwEABGfSm2QwaE3OHfJe7EaNQsipPOHPVaeRTAgepgkcOCFlRIX/f4dzDl/JbViye3vN141M7wRwEYE0zLs/Onf89r9dzrwJ+nMPyoEACXws7y573nCqMrSs1ZRiztkG+2NbacVd7g6xO0ohGHIGa0kCLJjZmrEeFSLBzjvPbeyZNX1VItlB74MV6xj3LuFihqFBNMy7F33EFu+81m8TBdT4aSVCSaACwdTfpbtOx/HWsviM1cShrW4V2KcadYRlsIgoo4Ey1YSRZZdWx8dlQTG86kU9rPwsuu58OrPUCuV4xYqacby0iEokc7vQa3Fz2UY3PYCz931cepL22hCgFFJEPhZXtnxKKqw6MwVRFGtxb929v2jhopCvO+acwfOEnQmgRifaqmP0xa9k8uv/xtsZOMbmI6/fkTRhrTqEAe+SQVUB/ax6WsfpjawFy+VPSH2+DthCVCnQSrIsnXHmgYJwjoJZDgJ6lX07VHFcHCkhQTzz16JrZMg1gRiPMJKgWkzF/Cbf3A3fiaPjaL458YhPoYTUzWOPCybv/XHDGzfiJ/tnvR+/xgRILYEQZZXdqzBKixuIUFDGI4CzOjRQbswtNaya8ujBKk8NqriBVlWvf9uumctIKxW4iraMcyLjB7Xqip+NsXz//PzvPnUAwRdvagNmUrjqBKgIQw7kEBaSdDJ93ZU5XUnIk0SLF2Jtcqulx9BxPDO3/sKpy+5jGqx5Fb3aB7X0hAArepeOusO1YhUV4atP/02237+TVJdvVNq5h9DAoxOgjZhKC2G/6CkkEZ0EIUh85etoFopMW/pb7Hs8tVUCi3gM3JfX41DRB0e6TW25otId2XY9eTPef6e/4if654Sgq/jtDoaJWGj5wkMpXIf77zk37Pq8k9SjAtCOFgFTseKnLi6VhQVwQQpLJbI1g5a0VOvTrItBznVn1sb4eUz7N+2iXV3/SEaRfHZAFPzXO1jZAFGtwRRS4g4ruigTcI3d9S0NnSFmDKKYx/LtbQkerx0inLfHn5994epFfvwgsyUBf84EKCdBKqwaMEwYciwMGycaeP61eZChsd6nYhQr/hQi/geNqzx6/92EwO7X8DPdE1Jv3+cCTCMBBYWL+ggDEd1I6ORYWTBdltFj4yShWwxBF4qxfp/+FPeeOb/kcrPmPLgH0cCjE6Cep5gNHV+MDPeabJ36t9rXQZWjUjlMzz3j19ny6PfIZ2fOeXCvROQAGOQYHjaeFzrBzIyezhWoqcuJm1EuivLtid/zKaf/CWpbM/x71Q6eQgwkgSLFqw4tLUDhsf4Y/j8Yb9ObUQql+XNLU/z5Pdvxnipk+4Q9ROAAB1IcFYLCUQOKgQ7uoNOPr+1X89a/HSGwX07Wfu9jxBWC3heMGXj/ROcAIcfHXT28TL6ApPEW8D5HmFYZu3/+BiDe7fip/OTrp5vihGghQSvtpNgPNFB68RvWgjpsOuGq/PyU2l+9cPPsvulh0llp58Uin8SEKBJgm2vjrQE44sORlvorft9SzqfZcMv7uTFJ757Uin+SUKAMUhwyNFB+/eqDcnkc7z01P08/fMvumZUjTiZxwlKgJHuYOFZ7dHBuDdrqnfw2oh0Lsfuret47H/fgvFPPsU/yQjQbgnsGNEBHcRg62trLUEqw8D+HTz4g48S1konpeKfhARokmB7KwmGRQfQSQDWe/wUz/epVQv80w8+xsCB7fipk1PxT1ICdCBBQxhquzAc/lOqiIDnpXj4x59m1/a1pDInr+KfxAQYTgJl0VmuHMzasFl2Xl/YQ1EbYTyfdCbN47/4Ei9s/AHZ3Mmt+Cc5AVpIsOMxioX9nHnGCtKZHCjYlg0YPC8glUkTRTXW/uIveeaf/55MZvpJr/g76uRjWRE0YW9aDJXKALNPPZ+LLvwA8+ZdRiY3E/F9IhtSLO9j584n2fj093jzjc2kM92Jz59KBHAk8KjVilhbY1rX6UzrnksQZKnVSgwM7mJo8HU8E+AHuWTmj0mA6RdUEQkmJwlct08UVbG22tjO1ZgUnpdyaiCZ+WN4VK35KhQF6WkedjOZ3r8D1xjfxfUt6j+Z9QcRU4ioUDCiFKbC36NqG9dUaNo8JhZUtWiA3XFCJfnUTiYL4DDfbVTkxbicMiHASeT8BVDRFwzKs5PM9SdjYhwAqHneN0RrVd0mqcmHctKAb1QjazCPmaEgWo/q7mF7ZSVjSkcARkB3DnWlnjLsfW4I4WERo5DETicB/pGIKPAIO39VMrEkvCdum0zcwNQfxrXUyj3xC6SY8R5Ra3c500CSOpu6w4IRteGuYsZbgxN+qzxef7qo8G1xZ5cnBJi65t+KGFHkm7z+dBFWeXWzr11dF55iA14SpLvZRZ+MqSX+REH7pcbZQ0Mb3ootABZWm6GhDXvV6p0ixiRicKqKP2NUuXNoaMNeWO126W9mBZDZs5dnB6tms4hZgFpNROEU8v1iRNVuK6bscvZsKtE8+qhuHlbLnj2bCqpyc7yDTqIFppLvR0RV/oQ9mwqwupHzadlD7TmF1V5YfvAFP3PqqUaCy9zBZ0mGcJKDH4oEvtXorlLfhq/Cag/ubbj4ERumwGrD4vV+/q38WjH+21XDECQ5Y3jSgu/7asOnCqcUVrDlbSHc27ZeLp0TBdhs7wVzjZq1iCxw+6EnJJhs4COej+o2K3Zlaf/GXTTP7moDu0OyAM/9gL1KVfeK2yctiQwmleL3fIedXhWD79EhyTeaf48Ar3Bg47NC+C5V3S7ie6C15MM94cGvifieqm4Tot8e2r/huRj8jhN4LIEXwWqvcGDz5ojKKtXoKRE/iH9REiGcgEofiET8QNX+OqK6qnBg0zNO9DGq9R5Pts/9gnnzsrnCKXcYMZ8AUKcLPJKM4XFHvm7yAazq14r5vf+BnTtLY838QyEAreIhN335VYj3RSPmfFeAaRMiHEfgwfgiBqt2MxrdXuzb9MBwzA42u8d5MwRWe7Xywy/Wygu+66erJUTON+JNc1/TiOZ5WwkZjs6wsalXMEbEM4p9S1W/UOx760O18svPOZP/HIyzuOcwgGomEnKnXHy61MKPIPIhMd48d9e4R68RNcghHBeVjJYJV5/l8XPxXBOsiT1+tBOVv9PA3F186+nXh2Mz3nG4gLiEUf1mvYu7s1H3u8TY6wTeASwU8eJa89azc5OKs0OCpeWwLdXIAtsUnlBr7it5Aw+yf8tAC/CH1RAhR/5OV3mwptlzffrFuUw5utCg70RlMaJno8xBpEeUHoR0AvCYc7+iQj9oP7BbVV4S4SULvyxnvA1uHb8+VvmwJjqSmfX/AYGjwyRxaT7fAAAAAElFTkSuQmCC';
+
+// Identité du technicien qui prend ou termine une demande.
+Future<Map<String, Object?>> signature() async {
+  final u = FirebaseAuth.instance.currentUser;
+  if (u == null) return {};
+  final nom = (await base('users/${u.uid}/nom').get()).value;
+  return {'tech': u.uid, 'techNom': '${nom ?? u.email ?? 'Technicien'}'};
+}
+
+String corrigePar(DataSnapshot d) =>
+    'Corrigé par : ${d.child('techNom').value ?? 'non précisé'}';
+
+class Conseils extends StatelessWidget {
+  const Conseils({super.key});
+
+  // Renvoie 'admin', 'tech' ou '' (lecture seulement).
+  Future<String> droit() async {
+    final uid = monUid();
+    if (uid == null) return '';
+    try {
+      if ((await base('admins/$uid').get()).value == true) return 'admin';
+      final p = await base('users/$uid').get();
+      return p.child('role').value == 'tech' &&
+              p.child('actif').value != false &&
+              FirebaseAuth.instance.currentUser?.emailVerified == true
+          ? 'tech'
+          : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> supprimer(BuildContext context, DataSnapshot f) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Supprimer cette fiche ?'),
+        content: Text('${f.child('titre').value}'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Supprimer')),
+        ],
+      ),
+    );
+    if (ok == true) await f.ref.remove();
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Conseils des techniciens', [
+        if (!firebaseOk)
+          const Text('Service indisponible.')
+        else
+          FutureBuilder(
+            future: droit(),
+            builder: (context, d) {
+              final role = d.data ?? '';
+              return StreamBuilder(
+                stream: base('apprendre').onValue,
+                builder: (context, snap) {
+                  if (snap.hasError) return const Text('Accès refusé.');
+                  if (!snap.hasData) return const LinearProgressIndicator();
+                  final fiches =
+                      snap.data!.snapshot.children.toList().reversed;
+                  return Column(children: [
+                    if (role.isNotEmpty)
+                      FilledButton.icon(
+                        icon: const Icon(Icons.add),
+                        label: const Text('Ajouter une fiche'),
+                        onPressed: () => showDialog(
+                            context: context,
+                            barrierDismissible: false,
+                            builder: (_) => const FicheConseil()),
+                      ),
+                    if (fiches.isEmpty)
+                      const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Text('Aucune fiche pour le moment.')),
+                    for (final f in fiches)
+                      Card(
+                        child: ExpansionTile(
+                          title: Text('${f.child('titre').value}'),
+                          subtitle: Text('Par ${f.child('auteur').value}'),
+                          childrenPadding: const EdgeInsets.all(16),
+                          children: [
+                            SelectableText('${f.child('texte').value}'),
+                            if ('${f.child('lien').value ?? ''}'.isNotEmpty)
+                              TextButton.icon(
+                                icon: const Icon(Icons.open_in_new),
+                                label: const Text('Ouvrir le lien'),
+                                onPressed: () => launchUrl(Uri.parse(
+                                    '${f.child('lien').value}')),
+                              ),
+                            if (role == 'admin' ||
+                                (role == 'tech' &&
+                                    f.child('uid').value == monUid()))
+                              Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    IconButton(
+                                        tooltip: 'Modifier',
+                                        icon: const Icon(Icons.edit),
+                                        onPressed: () => showDialog(
+                                            context: context,
+                                            barrierDismissible: false,
+                                            builder: (_) => FicheConseil(f))),
+                                    IconButton(
+                                        tooltip: 'Supprimer',
+                                        icon: const Icon(Icons.delete),
+                                        onPressed: () => supprimer(context, f)),
+                                  ]),
+                          ],
+                        ),
+                      ),
+                  ]);
+                },
+              );
+            },
+          ),
+      ]);
+}
+
+class FicheConseil extends StatefulWidget {
+  final DataSnapshot? f;
+  const FicheConseil([this.f, Key? key]) : super(key: key);
+  @override
+  State<FicheConseil> createState() => _FicheConseilState();
+}
+
+class _FicheConseilState extends State<FicheConseil> {
+  late final titre =
+      TextEditingController(text: '${widget.f?.child('titre').value ?? ''}');
+  late final texte =
+      TextEditingController(text: '${widget.f?.child('texte').value ?? ''}');
+  late final lien =
+      TextEditingController(text: '${widget.f?.child('lien').value ?? ''}');
+  String erreur = '';
+  bool enCours = false;
+
+  @override
+  void dispose() {
+    titre.dispose();
+    texte.dispose();
+    lien.dispose();
+    super.dispose();
+  }
+
+  Future<void> publier() async {
+    final l = lien.text.trim();
+    if (titre.text.trim().isEmpty || texte.text.trim().isEmpty) {
+      setState(() => erreur = 'Écris un titre et des explications.');
+      return;
+    }
+    if (l.isNotEmpty && !l.startsWith('https://')) {
+      setState(() => erreur = 'Le lien doit commencer par https://');
+      return;
+    }
+    setState(() => enCours = true);
+    try {
+      final valeurs = <String, Object?>{
+        'titre': titre.text.trim(),
+        'texte': texte.text.trim(),
+        'lien': l,
+      };
+      final f = widget.f;
+      if (f == null) {
+        final moi = await signature();
+        await base('apprendre').push().set({
+          ...valeurs,
+          'uid': moi['tech'],
+          'auteur': moi['techNom'],
+        });
+      } else {
+        await f.ref.update(valeurs);
+      }
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          enCours = false;
+          erreur =
+              'La publication a échoué. Vérifie les règles Firebase. ($e)';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(widget.f == null ? 'Nouvelle fiche' : 'Modifier la fiche'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+                controller: titre,
+                maxLength: 100,
+                decoration: const InputDecoration(labelText: 'Titre')),
+            TextField(
+                controller: texte,
+                maxLength: 4000,
+                minLines: 5,
+                maxLines: 12,
+                decoration: const InputDecoration(
+                    labelText: 'Explications, étape par étape')),
+            TextField(
+                controller: lien,
+                decoration: const InputDecoration(
+                    labelText: 'Lien (facultatif)', hintText: 'https://')),
+            Text(erreur),
+          ]),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: enCours ? null : publier,
+              child: const Text('Publier')),
+        ],
+      );
+}
