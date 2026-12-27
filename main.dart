@@ -560,10 +560,27 @@ class _FormulaireState extends State<Formulaire> {
   final texte = TextEditingController();
   bool surPlace = false, accord = false, enCours = false, envoye = false;
   String erreur = '';
+  String moyen = 'Courriel';
+  final facebook = TextEditingController();
+
+  String get coordonnee => switch (moyen) {
+        'Courriel' => email.text.trim(),
+        'Texto' || 'Appel' => telephone.text.trim(),
+        'Facebook' => facebook.text.trim(),
+        _ => 'clavardage sur le site',
+      };
+
+  bool get coordonneeValide => switch (moyen) {
+        'Courriel' => email.text.contains('@'),
+        'Texto' || 'Appel' =>
+          telephone.text.replaceAll(RegExp(r'\D'), '').length >= 10,
+        'Facebook' => facebook.text.trim().isNotEmpty,
+        _ => true,
+      };
 
   @override
   void dispose() {
-    for (final c in [nom, email, telephone, texte]) {
+    for (final c in [nom, email, telephone, texte, facebook]) {
       c.dispose();
     }
     super.dispose();
@@ -571,17 +588,27 @@ class _FormulaireState extends State<Formulaire> {
 
   Future<void> envoyer() async {
     if (nom.text.trim().isEmpty ||
-        (!email.text.contains('@') && telephone.text.trim().length < 10) ||
+        !coordonneeValide ||
         texte.text.trim().isEmpty ||
         !accord) {
       setState(() => erreur =
-          'Remplis ton nom, un courriel ou un téléphone, la description et coche la case.');
+          'Remplis ton nom, le moyen de contact choisi, la description et coche la case.');
       return;
     }
     setState(() {
       enCours = true;
       erreur = '';
     });
+    // 1. La demande va dans la base (section « Demandes en cours »).
+    final dansBase = await sauverDemande(widget.service, texte.text.trim(), {
+      'nom': nom.text.trim(),
+      'contact': '$moyen : $coordonnee',
+      'type': surPlace ? 'sur place' : 'à distance',
+      'moyen': moyen,
+      'solutions': (essais[widget.service] ?? <String>{}).join(', '),
+    });
+    // 2. Une copie part par courriel avec Netlify.
+    var parCourriel = false;
     try {
       final r = await http.post(Uri.base.resolve('/__forms.html'), body: {
         'form-name': 'demande',
@@ -589,26 +616,39 @@ class _FormulaireState extends State<Formulaire> {
         'email': email.text,
         'telephone': telephone.text,
         'service': widget.service,
-        'type': surPlace ? 'sur place' : 'à distance',
+        'type': '${surPlace ? 'sur place' : 'à distance'} · '
+            'contact : $moyen ($coordonnee)',
         'description': texte.text,
         'solutions': (essais[widget.service] ?? <String>{}).join(', '),
       }).timeout(const Duration(seconds: 20));
-      if (r.statusCode != 200) throw Exception('envoi');
-      await enregistrer(widget.service, 'Demande envoyée', texte.text);
-      await sauverDemande(widget.service, texte.text, {
-        'nom': nom.text,
-        'contact': '${email.text} ${telephone.text}',
-        'type': surPlace ? 'sur place' : 'à distance',
-      });
-      if (mounted) setState(() => envoye = true);
-    } catch (_) {
-      if (mounted) {
-        setState(() => erreur =
-            'La demande n’a pas été envoyée. Réessaie ou écris à $courriel.');
-      }
-    } finally {
-      if (mounted) setState(() => enCours = false);
+      parCourriel = r.statusCode == 200;
+    } catch (e) {
+      debugPrint('Courriel : $e');
     }
+    // 3. Pour le clavardage, la demande ouvre la conversation.
+    if (moyen == 'Chat' && dansBase) {
+      try {
+        final uid = FirebaseAuth.instance.currentUser!.uid;
+        final t = 'Demande de ${nom.text.trim()} : ${texte.text.trim()}';
+        await base('chats/$uid/messages').push().set({
+          'texte': t.length > 1000 ? t.substring(0, 1000) : t,
+          'de': 'client',
+        });
+      } catch (e) {
+        debugPrint('Clavardage : $e');
+      }
+    }
+    if (dansBase || parCourriel) {
+      await enregistrer(widget.service, 'Demande envoyée', texte.text);
+    }
+    if (!mounted) return;
+    setState(() {
+      enCours = false;
+      envoye = dansBase || parCourriel;
+      if (!envoye) {
+        erreur = 'La demande n’a pas été envoyée. Réessaie ou écris à $courriel.';
+      }
+    });
   }
 
   Widget champ(TextEditingController c, String titre, [int lignes = 1]) =>
@@ -631,6 +671,24 @@ class _FormulaireState extends State<Formulaire> {
               const Text(
                   'Ta demande est envoyée à RSL Informatique. Nous te contacterons pour fixer un rendez-vous.',
                   textAlign: TextAlign.center),
+              if (moyen == 'Chat' &&
+                  firebaseOk &&
+                  FirebaseAuth.instance.currentUser != null)
+                FilledButton.tonal(
+                  onPressed: () => aller(context,
+                      Clavardage(FirebaseAuth.instance.currentUser!.uid)),
+                  child: const Text('Ouvrir le clavardage'),
+                ),
+              if (moyen == 'Facebook') ...[
+                const Text(
+                    'Écris-nous un court message sur Facebook pour qu’on puisse te répondre.',
+                    textAlign: TextAlign.center),
+                FilledButton.tonal(
+                  onPressed: () => launchUrl(Uri.parse(facebookRsl),
+                      mode: LaunchMode.externalApplication),
+                  child: const Text('Ouvrir notre page Facebook'),
+                ),
+              ],
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: () =>
@@ -640,8 +698,32 @@ class _FormulaireState extends State<Formulaire> {
             ]
           : [
               champ(nom, 'Ton nom'),
-              champ(email, 'Courriel'),
-              champ(telephone, 'Téléphone'),
+              const Text('Comment veux-tu qu’on te contacte ?'),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final m in [
+                  'Courriel',
+                  'Facebook',
+                  if (firebaseOk) 'Chat',
+                  'Texto',
+                  'Appel'
+                ])
+                  ChoiceChip(
+                    label: Text(m),
+                    selected: moyen == m,
+                    onSelected: (_) => setState(() => moyen = m),
+                  ),
+              ]),
+              const SizedBox(height: 12),
+              if (moyen == 'Courriel') champ(email, 'Ton courriel'),
+              if (moyen == 'Texto' || moyen == 'Appel')
+                champ(telephone, 'Ton numéro de téléphone'),
+              if (moyen == 'Facebook') champ(facebook, 'Ton nom sur Facebook'),
+              if (moyen == 'Chat')
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: Text(
+                      'La réponse arrivera dans le clavardage, sur ce même appareil et ce même navigateur.'),
+                ),
               champ(texte, 'Décris ton problème (aucun mot de passe)', 4),
               SwitchListTile(
                 title: const Text('Technicien sur place'),
@@ -1658,21 +1740,29 @@ String? monUid() {
   return u == null || u.isAnonymous ? null : u.uid;
 }
 
-Future<void> sauverDemande(String service, String description,
+Future<bool> sauverDemande(String service, String description,
     Map<String, String> infos) async {
-  final uid = monUid();
-  if (uid == null) return;
-  final d = DateTime.now();
+  if (!firebaseOk) return false;
   try {
-    await base('demandes/$uid').push().set({
-      'service': service,
-      'description': description,
-      'date': '${d.day}/${d.month}/${d.year}',
-      'statut': 'Reçue',
-      ...infos,
-    });
+    final auth = FirebaseAuth.instance;
+    // Un visiteur sans compte reçoit un identifiant anonyme.
+    final uid = auth.currentUser?.uid ??
+        (await auth.signInAnonymously()).user!.uid;
+    final d = DateTime.now();
+    await base('demandes/$uid')
+        .push()
+        .set({
+          'service': service,
+          'description': description,
+          'date': '${d.day}/${d.month}/${d.year}',
+          'statut': 'Reçue',
+          ...infos,
+        })
+        .timeout(const Duration(seconds: 15));
+    return true;
   } catch (e) {
     debugPrint('Demande : $e');
+    return false;
   }
 }
 
@@ -2228,7 +2318,7 @@ class Contact extends StatelessWidget {
   const Contact(this.service, {super.key});
   @override
   Widget build(BuildContext context) => Page('Demander de l’aide', [
-        option(context, Icons.email, 'Envoyer un courriel',
+        option(context, Icons.edit_note, 'Remplir une demande',
             Formulaire(service)),
         if (firebaseOk)
           StreamBuilder(
@@ -2239,12 +2329,12 @@ class Contact extends StatelessWidget {
               final uid = FirebaseAuth.instance.currentUser?.uid;
               return Card(
                 child: ListTile(
-                  enabled: dispo && uid != null,
+                  enabled: uid != null,
                   leading: const Icon(Icons.chat),
                   title: const Text('Clavarder avec un technicien'),
                   subtitle: Text(dispo
                       ? 'Un technicien est en ligne'
-                      : 'Aucun technicien en ligne'),
+                      : 'Laisse un message, réponse plus tard'),
                   onTap: () => aller(context, Clavardage(uid!)),
                 ),
               );
