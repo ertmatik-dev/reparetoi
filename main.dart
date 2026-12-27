@@ -993,9 +993,14 @@ Future<void> compter() async {
     final auth = FirebaseAuth.instance;
     await auth.authStateChanges().first;
     if (auth.currentUser == null) await auth.signInAnonymously();
+    DatabaseReference? ici;
+    auth.authStateChanges().listen((u) {
+      if (u != null) ici?.set(u.uid).catchError((_) {});
+    });
     base('.info/connected').onValue.listen((e) async {
       if (e.snapshot.value != true) return;
       final moi = base('presence').push();
+      ici = moi;
       await moi.onDisconnect().remove();
       await moi.set(auth.currentUser?.uid);
     });
@@ -1365,25 +1370,54 @@ class PanelAdmin extends StatelessWidget {
               context: context, builder: (_) => const Fiche()),
         ),
         StreamBuilder(
-          stream: base('users').onValue,
-          builder: (context, snap) {
-            if (snap.hasError) return const Text('Accès refusé.');
-            if (!snap.hasData) return const LinearProgressIndicator();
-            return Column(children: [
-              for (final d in snap.data!.snapshot.children)
-                Card(
-                  child: ListTile(
-                    title: Text('${d.child('nom').value}'),
-                    subtitle: Text(
-                        '${d.child('email').value} · ${d.child('role').value}'
-                        '${d.child('actif').value == false ? ' · désactivé' : ''}'),
-                    trailing: const Icon(Icons.edit),
-                    onTap: () => showDialog(
-                        context: context, builder: (_) => Fiche(d)),
-                  ),
-                ),
-            ]);
-          },
+          stream: base('presence').onValue,
+          builder: (context, presence) => StreamBuilder(
+            stream: base('techs').onValue,
+            builder: (context, techs) => StreamBuilder(
+              stream: base('users').onValue,
+              builder: (context, snap) {
+                if (snap.hasError) return const Text('Accès refusé.');
+                if (!snap.hasData) return const LinearProgressIndicator();
+                final enLigne = {
+                  for (final x in presence.data?.snapshot.children ??
+                      const <DataSnapshot>[])
+                    x.value
+                };
+                final dispos = {
+                  for (final x in techs.data?.snapshot.children ??
+                      const <DataSnapshot>[])
+                    x.key
+                };
+                return Column(children: [
+                  for (final d in snap.data!.snapshot.children)
+                    Card(
+                      child: ListTile(
+                        leading: Icon(Icons.circle,
+                            color: enLigne.contains(d.key)
+                                ? Colors.green
+                                : Colors.grey),
+                        title: Text('${d.child('nom').value}'),
+                        subtitle: Text([
+                          '${d.child('email').value}',
+                          d.child('role').value == 'tech'
+                              ? 'Technicien'
+                              : 'Client',
+                          enLigne.contains(d.key) ? 'En ligne' : 'Hors ligne',
+                          if (d.child('role').value == 'tech')
+                            dispos.contains(d.key) ? 'Disponible' : 'Absent',
+                          d.child('actif').value == false
+                              ? 'Compte désactivé'
+                              : 'Compte actif',
+                        ].join(' · ')),
+                        trailing: const Icon(Icons.edit),
+                        onTap: () => showDialog(
+                            context: context, builder: (_) => Fiche(d)),
+                      ),
+                    ),
+                ]);
+              },
+            ),
+          ),
         ),
       ]);
 }
