@@ -11,7 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 // Copie l’adresse affichée dans Firebase, Realtime Database.
-const databaseUrl = 'COLLE_ICI_L_ADRESSE_DE_LA_BASE';
+const databaseUrl = 'https://console.firebase.google.com/project/reparetoi-50576/database/reparetoi-50576-default-rtdb/data/~2F';
 
 bool firebaseOk = false;
 
@@ -242,6 +242,29 @@ const solutions = <String, List<Solution>>{
         'Déconnecte l’appareil d’Internet. Depuis un autre appareil, change tes mots de passe et avise ta banque. Demande un technicien.'),
   ],
   'Installation': [
+    Solution('Imprimante réseau avec câble (filaire)',
+        '1. Installe l’encre et le papier, puis allume l’imprimante.\n'
+        '2. Branche un câble réseau entre l’imprimante et ton routeur.\n'
+        '3. Imprime la page de configuration réseau depuis le menu de l’imprimante et note son adresse IP.\n'
+        '4. Sur l’ordinateur, branché au même réseau : Paramètres, Bluetooth et appareils, Imprimantes et scanners, Ajouter un appareil.\n'
+        '5. Si elle n’apparaît pas, choisis Ajouter manuellement, l’ajout par adresse IP, puis entre l’adresse notée.\n'
+        '6. Imprime une page de test.'),
+    Solution('Imprimante réseau en Wi-Fi',
+        '1. Allume l’imprimante et ouvre son menu Réseau ou Sans fil.\n'
+        '2. Choisis l’assistant Wi-Fi, ton réseau, puis entre le mot de passe sur l’imprimante.\n'
+        '3. Sans écran, suis l’application ou le guide du fabricant.\n'
+        '4. Sur l’ordinateur, connecté au même réseau : Paramètres, Bluetooth et appareils, Imprimantes et scanners, Ajouter un appareil.\n'
+        '5. Imprime une page de test.\n'
+        'Le réseau invité empêche souvent l’ordinateur de voir l’imprimante.'),
+    Solution('Vérifier les pilotes et pourquoi c’est important',
+        'Un pilote permet à Windows de communiquer avec un appareil (Wi-Fi, son, écran, imprimante).\n\n'
+        'Pourquoi c’est important : sans le bon pilote, un appareil peut ne pas fonctionner, perdre des fonctions (comme la numérisation), causer des plantages ou laisser une faille de sécurité.\n\n'
+        'Vérifier :\n'
+        '1. Clic droit sur Démarrer, puis Gestionnaire de périphériques.\n'
+        '2. Cherche un triangle jaune ou un « Périphérique inconnu ».\n'
+        '3. Aucun signe ne garantit pas que les pilotes sont à jour : ouvre aussi Windows Update et les mises à jour facultatives.\n'
+        '4. S’il manque un pilote, prends-le sur le site du fabricant de l’ordinateur ou de l’appareil.\n\n'
+        'Évite les programmes qui promettent de mettre à jour tous les pilotes.'),
     Solution('Se préparer',
         'Rassemble les câbles, les mots de passe et le guide du fabricant.'),
   ],
