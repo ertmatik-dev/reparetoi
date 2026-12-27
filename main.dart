@@ -11,7 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 // Copie l’adresse affichée dans Firebase, Realtime Database.
-const databaseUrl = 'https://console.firebase.google.com/project/reparetoi-50576/database/reparetoi-50576-default-rtdb/data/~2F';
+const databaseUrl = 'https://reparetoi-50576-default-rtdb.firebaseio.com/';
 
 bool firebaseOk = false;
 
