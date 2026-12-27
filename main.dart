@@ -151,11 +151,14 @@ class Accueil extends StatelessWidget {
               if (v == 'joindre') aller(context, const Joindre());
               if (v == 'conf') aller(context, const Confidentialite());
               if (v == 'avis') aller(context, const DonnerAvis());
+              if (v == 'contenu') aller(context, const ProposerContenu());
             },
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'joindre', child: Text('Nous joindre')),
               PopupMenuItem(value: 'conf', child: Text('Confidentialité')),
               PopupMenuItem(value: 'avis', child: Text('Donner mon avis')),
+              PopupMenuItem(
+                  value: 'contenu', child: Text('Proposer du contenu')),
             ],
           ),
         ),
@@ -410,13 +413,18 @@ class Astuces extends StatelessWidget {
   const Astuces({super.key});
   @override
   Widget build(BuildContext context) => Page('Trucs et astuces', [
+        option(context, Icons.router, 'Choisir son routeur', const Routeur()),
         for (final a in astuces)
           Card(
             child: ExpansionTile(
               title: Text(a.titre),
               expandedAlignment: Alignment.centerLeft,
               childrenPadding: const EdgeInsets.all(16),
-              children: [Text(a.texte)],
+              children: [
+                Text(a.texte),
+                if (a.titre == 'Choisir son forfait Internet')
+                  const ChoixForfait(),
+              ],
             ),
           ),
       ]);
@@ -522,6 +530,9 @@ class Solutions extends StatelessWidget {
         if (service == 'Internet / Wi-Fi')
           option(context, Icons.vpn_lock, 'Un VPN peut ralentir la connexion',
               const Formation(vpn: true)),
+        if (service == 'Internet / Wi-Fi')
+          option(context, Icons.router, 'Mon routeur limite-t-il ma vitesse ?',
+              const Routeur()),
         if (service == 'Imprimante')
           Card(
             child: ListTile(
@@ -1182,7 +1193,7 @@ class Confidentialite extends StatelessWidget {
             'Responsable des renseignements personnels : $responsable, $courriel.\n\n'
             'Ce que nous recueillons : ton nom, ton courriel ou téléphone, la description du problème et les solutions consultées, seulement quand tu envoies une demande.\n\n'
             'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
-            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage et les avis, et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
+            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis et les propositions de contenu, et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
             'Tes droits : tu peux demander l’accès, la correction ou la suppression de tes renseignements à $courriel. Tu peux aussi porter plainte à la Commission d’accès à l’information du Québec.\n\n'
@@ -3514,13 +3525,16 @@ class AlerteAvis extends StatelessWidget {
         future: litLesAvis(),
         builder: (context, droit) {
           if (droit.data != true) return const SizedBox.shrink();
+          int nonLus(DataSnapshot? d) => (d?.children ?? const <DataSnapshot>[])
+              .where((a) => a.child('lu').value != true)
+              .length;
           return StreamBuilder(
             stream: base('avis').onValue,
-            builder: (context, snap) {
-              final n = (snap.data?.snapshot.children ??
-                      const <DataSnapshot>[])
-                  .where((a) => a.child('lu').value != true)
-                  .length;
+            builder: (context, avis) => StreamBuilder(
+              stream: base('propositions').onValue,
+              builder: (context, idees) {
+              final n = nonLus(avis.data?.snapshot) +
+                  nonLus(idees.data?.snapshot);
               return Card(
                 child: ListTile(
                   leading: Badge(
@@ -3528,13 +3542,14 @@ class AlerteAvis extends StatelessWidget {
                     label: Text('$n'),
                     child: const Icon(Icons.rate_review, size: 32),
                   ),
-                  title: const Text('Mes messages : avis reçus'),
+                  title: const Text('Mes messages : avis et propositions'),
                   subtitle: Text(n == 0 ? 'Rien de nouveau' : '$n non lu(s)'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => aller(context, const AvisRecus()),
                 ),
               );
-            },
+              },
+            ),
           );
         },
       ),
@@ -3595,6 +3610,49 @@ class AvisRecus extends StatelessWidget {
             ]);
           },
         ),
+        const Divider(height: 32),
+        const Text('Propositions de contenu',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        StreamBuilder(
+          stream: base('propositions').onValue,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Accès refusé.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final liste =
+                snap.data!.snapshot.children.toList().reversed.toList();
+            if (liste.isEmpty) return const Text('Aucune proposition.');
+            return Column(children: [
+              for (final p in liste)
+                Card(
+                  key: ValueKey(p.key),
+                  child: ExpansionTile(
+                    leading: Icon(
+                        p.child('lu').value == true
+                            ? Icons.drafts
+                            : Icons.lightbulb,
+                        color: p.child('lu').value == true
+                            ? Colors.grey
+                            : Colors.amber),
+                    title: Text('${p.child('titre').value}'),
+                    subtitle: Text(
+                        '${p.child('categorie').value} · ${quand(p.child('date').value)}'),
+                    onExpansionChanged: (ouvert) {
+                      if (ouvert && p.child('lu').value != true) {
+                        p.ref.update({'lu': true}).catchError((_) {});
+                      }
+                    },
+                    childrenPadding: const EdgeInsets.all(12),
+                    expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SelectableText('${p.child('texte').value}\n\n'
+                          'Nom : ${p.child('nom').value ?? ''}\n'
+                          'Contact : ${p.child('contact').value ?? ''}'),
+                    ],
+                  ),
+                ),
+            ]);
+          },
+        ),
       ]);
 }
 
@@ -3620,4 +3678,294 @@ class InterrupteurCoAdmin extends StatelessWidget {
           },
         ),
       );
+}
+
+class ProposerContenu extends StatefulWidget {
+  const ProposerContenu({super.key});
+  @override
+  State<ProposerContenu> createState() => _ProposerContenuState();
+}
+
+class _ProposerContenuState extends State<ProposerContenu> {
+  static const categories = [
+    'Un problème à ajouter',
+    'Un truc ou une astuce',
+    'Une formation',
+    'Autre',
+  ];
+  final titre = TextEditingController();
+  final texte = TextEditingController();
+  final nom = TextEditingController();
+  final contact = TextEditingController();
+  String categorie = categories.first;
+  bool enCours = false, envoye = false;
+  String erreur = '';
+
+  @override
+  void dispose() {
+    titre.dispose();
+    texte.dispose();
+    nom.dispose();
+    contact.dispose();
+    super.dispose();
+  }
+
+  Future<void> envoyer() async {
+    if (titre.text.trim().isEmpty || texte.text.trim().isEmpty) {
+      setState(() => erreur = 'Écris un titre et une description.');
+      return;
+    }
+    setState(() {
+      enCours = true;
+      erreur = '';
+    });
+    try {
+      if (!firebaseOk) throw 'hors service';
+      final auth = FirebaseAuth.instance;
+      if (auth.currentUser == null) await auth.signInAnonymously();
+      await base('propositions').push().set({
+        'categorie': categorie,
+        'titre': titre.text.trim(),
+        'texte': texte.text.trim(),
+        'nom': nom.text.trim(),
+        'contact': contact.text.trim(),
+        'date': ServerValue.timestamp,
+        'lu': false,
+      });
+      if (mounted) setState(() => envoye = true);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          enCours = false;
+          erreur = 'Ta proposition n’a pas été envoyée. Réessaie plus tard.';
+        });
+      }
+    }
+  }
+
+  Widget champ(TextEditingController c, String libelle,
+          {int lignes = 1, int max = 100}) =>
+      TextField(
+          controller: c,
+          maxLines: lignes,
+          maxLength: max,
+          decoration: InputDecoration(labelText: libelle));
+
+  @override
+  Widget build(BuildContext context) => Page('Proposer du contenu', [
+        if (envoye)
+          const Card(
+              child: ListTile(
+                  leading: Icon(Icons.check_circle, color: Colors.green),
+                  title: Text('Merci ! Ta proposition a été envoyée.')))
+        else ...[
+          const Text('Qu’aimerais-tu voir dans l’application ?'),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final c in categories)
+              ChoiceChip(
+                  label: Text(c),
+                  selected: categorie == c,
+                  onSelected: (_) => setState(() => categorie = c)),
+          ]),
+          champ(titre, 'Titre'),
+          champ(texte, 'Description', lignes: 5, max: 2000),
+          champ(nom, 'Ton nom (facultatif)'),
+          champ(contact, 'Courriel ou téléphone (facultatif)'),
+          const Text('N’écris aucun mot de passe.'),
+          if (erreur.isNotEmpty) Text(erreur),
+          const SizedBox(height: 12),
+          FilledButton(
+              onPressed: enCours ? null : envoyer,
+              child: const Text('Envoyer ma proposition')),
+        ],
+      ]);
+}
+
+class ChoixForfait extends StatefulWidget {
+  const ChoixForfait({super.key});
+  @override
+  State<ChoixForfait> createState() => _ChoixForfaitState();
+}
+
+class _ChoixForfaitState extends State<ChoixForfait> {
+  int? appareils, video, travail, jeux;
+
+  // Chaque réponse porte un nombre de Mb/s (estimation généreuse).
+  Widget question(String titre, Map<String, int> choix, int? valeur,
+          void Function(int) choisir) =>
+      Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(titre, style: const TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final c in choix.entries)
+              ChoiceChip(
+                  label: Text(c.key),
+                  selected: valeur == c.value,
+                  onSelected: (_) => setState(() => choisir(c.value))),
+          ]),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final complet =
+        appareils != null && video != null && travail != null && jeux != null;
+    final total = complet ? appareils! + video! + travail! + jeux! : 0;
+    final vitesse = total <= 60
+        ? 50
+        : total <= 160
+            ? 100
+            : total <= 320
+                ? 300
+                : 500;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Divider(height: 32),
+      const Text('Quelle vitesse te faut-il ?',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+      question(
+          'Combien d’appareils sont connectés à Internet ?',
+          const {'1 à 5': 25, '6 à 10': 50, '11 à 20': 100, '21 et plus': 150},
+          appareils,
+          (v) => appareils = v),
+      question(
+          'Netflix ou autre : combien d’écrans en même temps ?',
+          const {'Aucun': 0, '1': 25, '2 ou 3': 75, '4 et plus': 125},
+          video,
+          (v) => video = v),
+      question(
+          'Faites-vous du télétravail ?',
+          const {'Non': 0, 'Une personne': 50, '2 personnes ou plus': 100},
+          travail,
+          (v) => travail = v),
+      question('Quelqu’un joue-t-il à des jeux vidéo en ligne ?',
+          const {'Non': 0, 'Oui': 50}, jeux, (v) => jeux = v),
+      const SizedBox(height: 16),
+      if (!complet)
+        const Text('Réponds aux 4 questions pour voir la suggestion.')
+      else
+        Card(
+          color: Colors.indigo.shade900,
+          child: ListTile(
+            leading: const Icon(Icons.speed, size: 36),
+            title: Text('Forfait suggéré : environ $vitesse Mb/s',
+                style: const TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: Text([
+              'C’est une estimation.',
+              if (travail! > 0)
+                'Télétravail : vérifie aussi la vitesse d’envoi (au moins 10 Mb/s).',
+              if (jeux! > 0)
+                'Jeux : branche la console ou l’ordinateur par câble si possible.',
+              'Vérifie aussi la limite de données et le prix après la promotion.',
+            ].join('\n')),
+          ),
+        ),
+    ]);
+  }
+}
+
+class Routeur extends StatefulWidget {
+  const Routeur({super.key});
+  @override
+  State<Routeur> createState() => _RouteurState();
+}
+
+class _RouteurState extends State<Routeur> {
+  int? forfait;
+  bool? grand;
+
+  // Vitesse du forfait : (routeur conseillé, ports, explication).
+  static const conseils = <int, (String, String, String)>{
+    100: (
+      'Wi-Fi 5 (AC1200) ou Wi-Fi 6 (AX1800)',
+      'Ports 1 Gb/s de préférence',
+      'Un vieux port 100 Mb/s donne environ 95 Mb/s au maximum.'
+    ),
+    300: (
+      'Wi-Fi 6 (AX1800)',
+      'Ports 1 Gb/s',
+      'Un port limité à 100 Mb/s ferait perdre les deux tiers de ta vitesse.'
+    ),
+    500: (
+      'Wi-Fi 6 (AX3000)',
+      'Ports 1 Gb/s',
+      'Évite les vieux routeurs qui ne suivent pas cette vitesse.'
+    ),
+    1000: (
+      'Wi-Fi 6 ou 6E (AX3000 ou plus)',
+      'Port Internet 1 Gb/s au minimum, 2,5 Gb/s idéalement',
+      'Un routeur limité à 500 Mb/s coupe ton forfait de moitié. Un port 1 Gb/s plafonne vers 940 Mb/s.'
+    ),
+    1500: (
+      'Wi-Fi 6E ou Wi-Fi 7',
+      'Port Internet et au moins un port réseau 2,5 Gb/s',
+      'Avec des ports 1 Gb/s, tu ne dépasseras pas environ 940 Mb/s par appareil branché.'
+    ),
+  };
+
+  Widget puce<T>(String texte, T valeur, T? choisi, void Function(T) choisir) =>
+      ChoiceChip(
+          label: Text(texte),
+          selected: choisi == valeur,
+          onSelected: (_) => setState(() => choisir(valeur)));
+
+  @override
+  Widget build(BuildContext context) {
+    final c = conseils[forfait];
+    const gras = TextStyle(fontWeight: FontWeight.bold);
+    return Page('Choisir son routeur', [
+      const Text(
+          'Ton routeur peut limiter ta vitesse. Exemple : un routeur limité à 500 Mb/s avec un forfait 1 Gb/s ne donnera jamais plus de 500 Mb/s.'),
+      const SizedBox(height: 16),
+      const Text('Quelle est la vitesse de ton forfait ?', style: gras),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final v in const {
+          '100 Mb/s ou moins': 100,
+          'Environ 300 Mb/s': 300,
+          'Environ 500 Mb/s': 500,
+          'Environ 1 Gb/s': 1000,
+          '1,5 Gb/s ou plus': 1500,
+        }.entries)
+          puce<int>(v.key, v.value, forfait, (x) => forfait = x),
+      ]),
+      const SizedBox(height: 16),
+      const Text('Ta maison est-elle grande ou sur plusieurs étages ?',
+          style: gras),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, children: [
+        puce<bool>('Non', false, grand, (x) => grand = x),
+        puce<bool>('Oui', true, grand, (x) => grand = x),
+      ]),
+      const SizedBox(height: 16),
+      if (c != null)
+        Card(
+          color: Colors.indigo.shade900,
+          child: ListTile(
+            leading: const Icon(Icons.router, size: 36),
+            title: Text(c.$1, style: gras),
+            subtitle: Text('${c.$2}.\n${c.$3}'
+                '${grand == true ? '\n\nGrande maison : choisis un système Wi-Fi maillé (« mesh ») qui respecte aussi ces vitesses.' : ''}'),
+          ),
+        ),
+      const Card(
+        child: ExpansionTile(
+          title: Text('À vérifier aussi'),
+          childrenPadding: EdgeInsets.all(16),
+          children: [
+            Text('• Sur la boîte ou la fiche du routeur, cherche la vitesse du port « WAN » ou « Internet ».\n'
+                '• Les gros chiffres (AX3000, etc.) additionnent les bandes Wi-Fi : un appareil n’atteint pas ce total.\n'
+                '• Câble réseau : catégorie 5e au minimum, 6 de préférence.\n'
+                '• Un vieux téléphone ou ordinateur peut aussi limiter la vitesse.\n'
+                '• Modem-routeur du fournisseur : si tu ajoutes ton routeur, demande le mode pont (« bridge »).\n'
+                '• Teste avec un câble pour savoir si le problème vient du Wi-Fi.'),
+          ],
+        ),
+      ),
+      option(context, Icons.network_check, 'Tester ma vitesse',
+          const TestVitesse()),
+    ]);
+  }
 }
