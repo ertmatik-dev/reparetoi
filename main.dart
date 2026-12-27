@@ -1178,16 +1178,65 @@ class _CompteState extends State<Compte> {
               email: courrielSaisi, password: passe.text)
           : await auth.signInWithEmailAndPassword(
               email: courrielSaisi, password: passe.text);
+      var avis = '';
+      if (inscription) {
+        try {
+          await auth.setLanguageCode('fr');
+          await c.user!.sendEmailVerification();
+          avis = 'Compte créé. Un courriel de validation a été envoyé à '
+              '$courrielSaisi. Vérifie aussi les indésirables.';
+        } catch (_) {
+          avis = 'Compte créé, mais le courriel de validation n’est pas parti. '
+              'Utilise « Renvoyer le courriel ».';
+        }
+        if (mounted) setState(() => message = avis);
+      }
       final uid = c.user!.uid;
       if (!(await base('users/$uid').get()).exists) {
         await sauverProfil(uid, nom.text.trim(), courrielSaisi);
       }
       passe.clear();
-      if (mounted) setState(() => message = '');
+      if (mounted) setState(() => message = avis);
+    } catch (e) {
+      final code = e is FirebaseException ? e.code : '$e';
+      final texte = switch (code) {
+        'email-already-in-use' =>
+          'Ce courriel a déjà un compte. Choisis « J’ai déjà un compte ».',
+        'operation-not-allowed' =>
+          'La connexion par courriel n’est pas activée dans Firebase.',
+        'invalid-credential' || 'wrong-password' || 'user-not-found' =>
+          'Courriel ou mot de passe incorrect.',
+        'weak-password' => 'Choisis un mot de passe plus long.',
+        'invalid-email' => 'Ce courriel n’est pas valide.',
+        'network-request-failed' => 'Pas de connexion Internet.',
+        'too-many-requests' => 'Trop d’essais. Attends quelques minutes.',
+        'permission-denied' =>
+          'Le profil n’a pas pu être enregistré. Vérifie les règles Firebase.',
+        _ => 'Échec. Code : $code',
+      };
+      if (mounted) setState(() => message = texte);
+    }
+  }
+
+  Future<void> verifier({bool renvoyer = false}) async {
+    try {
+      final auth = FirebaseAuth.instance;
+      if (renvoyer) {
+        await auth.setLanguageCode('fr');
+        await auth.currentUser!.sendEmailVerification();
+      } else {
+        await auth.currentUser!.reload();
+      }
+      if (mounted) {
+        setState(() => message = renvoyer
+            ? 'Courriel renvoyé.'
+            : auth.currentUser!.emailVerified
+                ? 'Courriel validé.'
+                : 'Pas encore validé. Clique sur le lien reçu.');
+      }
     } catch (_) {
       if (mounted) {
-        setState(() => message =
-            'Échec. Vérifie le courriel et le mot de passe (6 caractères ou plus).');
+        setState(() => message = 'Impossible pour le moment. Réessaie plus tard.');
       }
     }
   }
@@ -1264,6 +1313,17 @@ class _CompteState extends State<Compte> {
               final estTech = actif && p?.child('role').value == 'tech';
               return Page('Mon compte', [
                 Text('${p?.child('nom').value ?? ''}\n${u.email}'),
+                if (message.isNotEmpty) Card(child: ListTile(title: Text(message))),
+                if (FirebaseAuth.instance.currentUser?.emailVerified != true) ...[
+                  const Text('Courriel non validé.'),
+                  TextButton(
+                      onPressed: verifier,
+                      child: const Text('J’ai cliqué sur le lien')),
+                  TextButton(
+                      onPressed: () => verifier(renvoyer: true),
+                      child: const Text('Renvoyer le courriel')),
+                ] else
+                  const Text('Courriel validé ✔'),
                 if (!actif) const Text('Ce compte est désactivé.'),
                 if (estTech || estAdmin)
                   FilledButton.tonal(
@@ -1368,6 +1428,7 @@ class _FicheState extends State<Fiche> {
               email: email.text.trim(), password: passe.text);
           await sauverProfil(
               c.user!.uid, nom.text.trim(), email.text.trim(), role);
+          await c.user!.sendEmailVerification();
           await auth.signOut();
         } finally {
           await autre.delete();
@@ -1378,11 +1439,14 @@ class _FicheState extends State<Fiche> {
         if (!tech || !actif) await base('techs/${d.key}').remove();
       }
       if (mounted) Navigator.pop(context);
-    } catch (_) {
+    } catch (e) {
+      final code = e is FirebaseException ? e.code : '$e';
       if (mounted) {
         setState(() {
           enCours = false;
-          erreur = 'L’enregistrement a échoué.';
+          erreur = code == 'email-already-in-use'
+              ? 'Ce courriel est déjà utilisé.'
+              : 'L’enregistrement a échoué. Code : $code';
         });
       }
     }
