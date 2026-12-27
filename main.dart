@@ -92,59 +92,87 @@ class Accueil extends StatelessWidget {
   const Accueil({super.key});
   @override
   Widget build(BuildContext context) => Page('RépareToi.ca', [
+        Align(
+          alignment: Alignment.centerRight,
+          child: PopupMenuButton<String>(
+            icon: const Icon(Icons.menu),
+            onSelected: (v) {
+              if (v == 'joindre') aller(context, const Joindre());
+              if (v == 'conf') aller(context, const Confidentialite());
+              if (v == 'avis') {
+                ecrire('Mon avis sur RépareToi.ca',
+                    'Ce que j’ai aimé :\nCe qui m’a bloqué :\n');
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'joindre', child: Text('Nous joindre')),
+              PopupMenuItem(value: 'conf', child: Text('Confidentialité')),
+              PopupMenuItem(value: 'avis', child: Text('Donner mon avis')),
+            ],
+          ),
+        ),
+        const BandeauAnnonce(),
         StreamBuilder(
           stream: firebaseOk ? FirebaseAuth.instance.authStateChanges() : null,
           builder: (context, snap) => FilledButton.icon(
             style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(56)),
+                minimumSize: const Size.fromHeight(52)),
             icon: const Icon(Icons.account_circle),
-            label: Text(
-                snap.data == null || snap.data!.isAnonymous
-                    ? 'Connexion'
-                    : 'Mon compte',
-                style: const TextStyle(fontSize: 20)),
+            label: Text(snap.data == null || snap.data!.isAnonymous
+                ? 'Connexion'
+                : 'Mon compte'),
             onPressed: () => aller(context, const Compte()),
           ),
         ),
-        const SizedBox(height: 12),
         const BandeauTech(),
-        const Text('De quoi as-tu besoin ?',
-            textAlign: TextAlign.center, style: TextStyle(fontSize: 20)),
-        const SizedBox(height: 16),
-        GridView.extent(
-          maxCrossAxisExtent: 220,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 16,
-          crossAxisSpacing: 16,
-          children: [
-            for (final s in services.entries) Tuile(s.key, s.value),
-            const Tuile('Trucs et astuces', Icons.lightbulb),
-            const Tuile('Mes demandes', Icons.history),
-            const Tuile('C’est quoi mon ordi ?', Icons.info),
-            const Tuile('Test de vitesse', Icons.network_check),
-            const Tuile('Top 10 Windows', Icons.window),
-          ],
-        ),
-        const SizedBox(height: 24),
-        FilledButton.tonal(
-          onPressed: () => aller(context, const Joindre()),
-          child: const Text('Nous joindre'),
-        ),
-        TextButton(
-          onPressed: () => aller(context, const Confidentialite()),
-          child: const Text('Confidentialité et sécurité'),
-        ),
-        TextButton(
-          onPressed: () => ecrire('Mon avis sur RépareToi.ca',
-              'Ce que j’ai aimé :\nCe qui m’a bloqué :\n'),
-          child: const Text('Donner mon avis'),
-        ),
-        const Text(
-          'Données : ton historique reste dans ce navigateur. Si tu écris à RSL Informatique ($courriel), tes renseignements servent à te répondre. Le formulaire passe par Netlify et le test de vitesse par Cloudflare. Tu peux demander leur suppression à la même adresse.',
-          textAlign: TextAlign.center,
-        ),
+        const SizedBox(height: 12),
+        const InfosDuJour(),
+        const Recherche(),
+        const SizedBox(height: 12),
+        grille(const [
+          Tuile('J’ai un problème', Icons.build),
+          Tuile('Outils', Icons.handyman),
+          Tuile('Apprendre', Icons.lightbulb),
+          Tuile('Demander de l’aide', Icons.support_agent),
+        ]),
       ]);
+}
+
+Widget grille(List<Widget> tuiles) => GridView.extent(
+      maxCrossAxisExtent: 220,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      mainAxisSpacing: 16,
+      crossAxisSpacing: 16,
+      children: tuiles,
+    );
+
+const groupes = <String, List<Tuile>>{
+  'J’ai un problème': [
+    Tuile('Internet / Wi-Fi', Icons.wifi),
+    Tuile('Imprimante', Icons.print),
+    Tuile('Ordinateur lent', Icons.speed),
+    Tuile('Virus / piratage', Icons.bug_report),
+    Tuile('Installation', Icons.settings_input_component),
+    Tuile('Top 10 Windows', Icons.window),
+    Tuile('Mes demandes', Icons.history),
+  ],
+  'Outils': [
+    Tuile('Test de vitesse', Icons.network_check),
+    Tuile('C’est quoi mon ordi ?', Icons.info),
+    Tuile('Trouver ma cartouche', Icons.format_color_fill),
+  ],
+  'Apprendre': [
+    Tuile('Trucs et astuces', Icons.lightbulb),
+    Tuile('Formation', Icons.school),
+  ],
+};
+
+class Groupe extends StatelessWidget {
+  final String nom;
+  const Groupe(this.nom, {super.key});
+  @override
+  Widget build(BuildContext context) => Page(nom, [grille(groupes[nom]!)]);
 }
 
 class Tuile extends StatelessWidget {
@@ -172,7 +200,13 @@ class Tuile extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(22),
           onTap: () => aller(context,
-              nom == 'C’est quoi mon ordi ?'
+              nom == 'Demander de l’aide'
+                  ? const Formulaire('Question générale')
+                  : groupes.containsKey(nom)
+                  ? Groupe(nom)
+                  : nom == 'Trouver ma cartouche'
+                  ? const Cartouche()
+                  : nom == 'C’est quoi mon ordi ?'
                   ? const MonOrdi()
                   : nom == 'Test de vitesse'
                   ? const TestVitesse()
@@ -1247,6 +1281,7 @@ class _CompteState extends State<Compte> {
         await auth.currentUser!.sendEmailVerification();
       } else {
         await auth.currentUser!.reload();
+        await auth.currentUser!.getIdToken(true);
       }
       if (mounted) {
         setState(() => message = renvoyer
@@ -1331,7 +1366,9 @@ class _CompteState extends State<Compte> {
               final p = profil.data?.snapshot;
               final estAdmin = admin.data?.value == true;
               final actif = p?.child('actif').value != false;
-              final estTech = actif && p?.child('role').value == 'tech';
+              final roleTech = actif && p?.child('role').value == 'tech';
+              final estTech = roleTech &&
+                  FirebaseAuth.instance.currentUser?.emailVerified == true;
               return Page('Mon compte', [
                 Text('${p?.child('nom').value ?? ''}\n${u.email}'),
                 if (message.isNotEmpty) Card(child: ListTile(title: Text(message))),
@@ -1346,7 +1383,7 @@ class _CompteState extends State<Compte> {
                 ] else
                   const Text('Courriel validé ✔'),
                 if (!actif) const Text('Ce compte est désactivé.'),
-                if (actif && !estTech && !estAdmin) ...[
+                if (actif && !roleTech && !estAdmin) ...[
                   option(context, Icons.pending_actions,
                       'Statut de ma demande', const Statut()),
                   option(context, Icons.history, 'Mes demandes',
@@ -1356,6 +1393,9 @@ class _CompteState extends State<Compte> {
                   option(context, Icons.share,
                       'Recommander l’application à un ami', const Partager()),
                 ],
+                if (roleTech && !estTech)
+                  const Text(
+                      'Valide ton courriel pour accéder aux outils de technicien.'),
                 if (estTech) ...[
                   option(context, Icons.pending_actions, 'Demandes en cours',
                       const ListeTech('cours')),
@@ -1400,6 +1440,9 @@ class PanelAdmin extends StatelessWidget {
   const PanelAdmin({super.key});
   @override
   Widget build(BuildContext context) => Page('Panneau admin', [
+        option(context, Icons.campaign, 'Bannière « À savoir »',
+            const AnnonceAdmin()),
+        option(context, Icons.update, 'Infos du jour', const InfosAdmin()),
         option(context, Icons.inbox, 'Demandes des clients',
             const Demandes()),
         option(context, Icons.engineering, 'Candidatures de technicien',
@@ -1788,6 +1831,12 @@ class ListeTech extends StatelessWidget {
 
   bool garder(DataSnapshot d) {
     final fini = d.child('statut').value == 'Terminée';
+    final pris = d.child('tech').value;
+    if (!fini &&
+        pris != null &&
+        pris != FirebaseAuth.instance.currentUser?.uid) {
+      return false;
+    }
     return switch (mode) {
       'cours' => !fini,
       'distance' => !fini && d.child('type').value == 'à distance',
@@ -1860,7 +1909,11 @@ class ListeTech extends StatelessWidget {
                         ? PopupMenuButton<String>(
                             onSelected: (v) => v == 'Terminée'
                                 ? terminer(context, d)
-                                : d.ref.update({'statut': v}),
+                                : d.ref.update({
+                                    'statut': v,
+                                    'tech': FirebaseAuth
+                                        .instance.currentUser?.uid,
+                                  }),
                             itemBuilder: (_) => [
                               for (final v in ['En cours', 'Terminée'])
                                 PopupMenuItem(value: v, child: Text(v)),
@@ -1873,4 +1926,266 @@ class ListeTech extends StatelessWidget {
           },
         ),
       ]);
+}
+
+class BandeauAnnonce extends StatefulWidget {
+  const BandeauAnnonce({super.key});
+  @override
+  State<BandeauAnnonce> createState() => _BandeauAnnonceState();
+}
+
+class _BandeauAnnonceState extends State<BandeauAnnonce> {
+  String masque = '';
+  late final flux = firebaseOk ? base('annonce').onValue : null;
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+        stream: flux,
+        builder: (context, snap) {
+          final d = snap.data?.snapshot;
+          final texte = '${d?.child('texte').value ?? ''}';
+          if (texte.isEmpty || texte == masque) return const SizedBox.shrink();
+          final alerte = d?.child('alerte').value == true;
+          return Card(
+            color: alerte ? Colors.red.shade900 : Colors.indigo.shade900,
+            child: ListTile(
+              leading: Icon(alerte ? Icons.warning_amber : Icons.info),
+              title: Text(texte),
+              trailing: IconButton(
+                tooltip: 'Masquer',
+                icon: const Icon(Icons.close),
+                onPressed: () => setState(() => masque = texte),
+              ),
+            ),
+          );
+        },
+      );
+}
+
+class AnnonceAdmin extends StatefulWidget {
+  const AnnonceAdmin({super.key});
+  @override
+  State<AnnonceAdmin> createState() => _AnnonceAdminState();
+}
+
+class _AnnonceAdminState extends State<AnnonceAdmin> {
+  final texte = TextEditingController();
+  bool alerte = false;
+  String message = '';
+
+  @override
+  void initState() {
+    super.initState();
+    charger();
+  }
+
+  Future<void> charger() async {
+    try {
+      final d = await base('annonce').get();
+      if (mounted && d.exists) {
+        setState(() {
+          texte.text = '${d.child('texte').value ?? ''}';
+          alerte = d.child('alerte').value == true;
+        });
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    texte.dispose();
+    super.dispose();
+  }
+
+  Future<void> ecrireAnnonce(bool publier) async {
+    if (publier && texte.text.trim().isEmpty) {
+      setState(() => message = 'Écris un message.');
+      return;
+    }
+    try {
+      if (publier) {
+        await base('annonce')
+            .set({'texte': texte.text.trim(), 'alerte': alerte});
+      } else {
+        await base('annonce').remove();
+        texte.clear();
+      }
+      if (mounted) {
+        setState(() => message =
+            publier ? 'Bannière publiée ✔' : 'Bannière retirée ✔');
+      }
+    } catch (_) {
+      if (mounted) setState(() => message = 'Échec. Vérifie les règles.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Bannière « À savoir »', [
+        TextField(
+          controller: texte,
+          maxLength: 120,
+          maxLines: 2,
+          decoration: const InputDecoration(
+              labelText: 'Message', border: OutlineInputBorder()),
+        ),
+        SwitchListTile(
+          title: const Text('Alerte (rouge)'),
+          value: alerte,
+          onChanged: (v) => setState(() => alerte = v),
+        ),
+        Text(message),
+        FilledButton(
+            onPressed: () => ecrireAnnonce(true),
+            child: const Text('Publier')),
+        TextButton(
+            onPressed: () => ecrireAnnonce(false),
+            child: const Text('Retirer la bannière')),
+      ]);
+}
+
+const champsInfos = {
+  'delai': 'Temps de réponse habituel (ex. environ 1 h)',
+  'services': 'État des services (Internet, courriel…)',
+  'semaine': 'Problème de la semaine',
+  'regles': 'Problèmes réglés ce mois-ci (vrai nombre)',
+};
+
+class InfosDuJour extends StatefulWidget {
+  const InfosDuJour({super.key});
+  @override
+  State<InfosDuJour> createState() => _InfosDuJourState();
+}
+
+class _InfosDuJourState extends State<InfosDuJour> {
+  late final flux = firebaseOk ? base('annonce/infos').onValue : null;
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+        stream: flux,
+        builder: (context, snap) {
+          String lire(String c) =>
+              '${snap.data?.snapshot.child(c).value ?? ''}';
+          final lignes = [
+            if (lire('delai').isNotEmpty) 'Réponse : ${lire('delai')}',
+            if (lire('services').isNotEmpty) 'Services : ${lire('services')}',
+            if (lire('semaine').isNotEmpty) 'Cette semaine : ${lire('semaine')}',
+            if (lire('regles').isNotEmpty)
+              'Réglés ce mois-ci : ${lire('regles')}',
+          ];
+          if (lignes.isEmpty) return const SizedBox.shrink();
+          return Card(
+            child: ExpansionTile(
+              title: const Text('Infos du jour'),
+              childrenPadding: const EdgeInsets.all(12),
+              children: [for (final l in lignes) Text(l)],
+            ),
+          );
+        },
+      );
+}
+
+class InfosAdmin extends StatefulWidget {
+  const InfosAdmin({super.key});
+  @override
+  State<InfosAdmin> createState() => _InfosAdminState();
+}
+
+class _InfosAdminState extends State<InfosAdmin> {
+  final champs = {
+    for (final c in champsInfos.keys) c: TextEditingController()
+  };
+  String message = '';
+
+  @override
+  void initState() {
+    super.initState();
+    base('annonce/infos').get().then((d) {
+      if (!mounted) return;
+      for (final c in champs.entries) {
+        c.value.text = '${d.child(c.key).value ?? ''}';
+      }
+    }).catchError((_) {});
+  }
+
+  @override
+  void dispose() {
+    for (final c in champs.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> publier() async {
+    try {
+      await base('annonce/infos').set({
+        for (final c in champs.entries) c.key: c.value.text.trim()
+      });
+      if (mounted) setState(() => message = 'Publié ✔');
+    } catch (_) {
+      if (mounted) setState(() => message = 'Échec. Vérifie les règles.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Infos du jour', [
+        for (final c in champsInfos.entries)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: TextField(
+              controller: champs[c.key],
+              decoration: InputDecoration(
+                  labelText: c.value, border: const OutlineInputBorder()),
+            ),
+          ),
+        Text(message),
+        FilledButton(onPressed: publier, child: const Text('Publier')),
+      ]);
+}
+
+class Recherche extends StatefulWidget {
+  const Recherche({super.key});
+  @override
+  State<Recherche> createState() => _RechercheState();
+}
+
+class _RechercheState extends State<Recherche> {
+  static const mots = {
+    'Internet / Wi-Fi': 'internet wifi wi-fi réseau modem routeur',
+    'Imprimante': 'imprimante impression imprime cartouche encre',
+    'Ordinateur lent': 'ordinateur lent gèle disque ssd',
+    'Virus / piratage': 'virus piratage pirate arnaque publicité',
+    'Installation': 'installation installer pilote imprimante réseau',
+    'Formation': 'formation apprendre cours',
+  };
+  String q = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final r = q.trim().toLowerCase();
+    return Column(children: [
+      TextField(
+        onChanged: (v) => setState(() => q = v),
+        decoration: const InputDecoration(
+            labelText: 'Quel est ton problème ?',
+            prefixIcon: Icon(Icons.search),
+            border: OutlineInputBorder()),
+      ),
+      if (r.length > 2) ...[
+        for (final m in mots.entries)
+          if (m.value.contains(r))
+            option(context, Icons.build, m.key, Solutions(m.key)),
+        for (final t in topWindows)
+          if (t.titre.toLowerCase().contains(r))
+            Card(
+              child: ExpansionTile(
+                title: Text(t.titre),
+                childrenPadding: const EdgeInsets.all(12),
+                children: [Text(t.texte)],
+              ),
+            ),
+        option(context, Icons.support_agent, 'Demander de l’aide',
+            const Formulaire('Question générale')),
+      ],
+    ]);
+  }
 }
