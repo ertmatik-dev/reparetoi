@@ -11,7 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 // Copie l’adresse affichée dans Firebase, Realtime Database.
-const databaseUrl = 'https://reparetoi-50576-default-rtdb.firebaseio.com/';
+const databaseUrl = 'https://reparetoi-50576-default-rtdb.firebaseio.com';
 
 bool firebaseOk = false;
 
@@ -26,12 +26,16 @@ Future<void> main() async {
         storageBucket: 'reparetoi-50576.firebasestorage.app',
         messagingSenderId: '534612532913',
         appId: '1:534612532913:web:3db0115d6ec8cbf20d4c90',
-        databaseURL: databaseUrl,
+        databaseURL: databaseUrl.trim(),
       ),
     );
-    firebaseOk = databaseUrl.startsWith('https://');
+    final hote = Uri.tryParse(databaseUrl.trim())?.host ?? '';
+    firebaseOk = hote.endsWith('.firebaseio.com') ||
+        hote.endsWith('.firebasedatabase.app');
+    if (firebaseOk) base('techs');
     if (firebaseOk) compter();
   } catch (e) {
+    firebaseOk = false;
     debugPrint('Firebase : $e');
   }
   runApp(const App());
@@ -113,8 +117,8 @@ class Accueil extends StatelessWidget {
           child: const Text('Nous joindre'),
         ),
         TextButton(
-          onPressed: () => aller(context, const EspaceTech()),
-          child: const Text('Espace technicien'),
+          onPressed: () => aller(context, const Compte()),
+          child: const Text('Connexion / Mon compte'),
         ),
         TextButton(
           onPressed: () => aller(context, const Confidentialite()),
@@ -970,7 +974,7 @@ class Confidentialite extends StatelessWidget {
             'Responsable des renseignements personnels : $responsable, $courriel.\n\n'
             'Ce que nous recueillons : ton nom, ton courriel ou téléphone, la description du problème et les solutions consultées, seulement quand tu envoies une demande.\n\n'
             'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
-            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare sert au test de vitesse et reçoit alors ton adresse IP. Google Firebase compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
+            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare sert au test de vitesse et reçoit alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle) et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
             'Tes droits : tu peux demander l’accès, la correction ou la suppression de tes renseignements à $courriel. Tu peux aussi porter plainte à la Commission d’accès à l’information du Québec.\n\n'
@@ -1133,4 +1137,294 @@ class _EspaceTechState extends State<EspaceTech> {
       },
     );
   }
+}
+
+Future<void> sauverProfil(String uid, String nom, String email,
+        [String role = 'client']) =>
+    base('users/$uid')
+        .set({'nom': nom, 'email': email, 'role': role, 'actif': true});
+
+class Compte extends StatefulWidget {
+  const Compte({super.key});
+  @override
+  State<Compte> createState() => _CompteState();
+}
+
+class _CompteState extends State<Compte> {
+  final nom = TextEditingController();
+  final email = TextEditingController();
+  final passe = TextEditingController();
+  bool inscription = false, accord = false;
+  String message = '';
+
+  @override
+  void dispose() {
+    nom.dispose();
+    email.dispose();
+    passe.dispose();
+    super.dispose();
+  }
+
+  Future<void> valider() async {
+    if (inscription && (nom.text.trim().isEmpty || !accord)) {
+      setState(() => message = 'Entre ton nom et coche la case.');
+      return;
+    }
+    try {
+      final auth = FirebaseAuth.instance;
+      final courrielSaisi = email.text.trim();
+      final c = inscription
+          ? await auth.createUserWithEmailAndPassword(
+              email: courrielSaisi, password: passe.text)
+          : await auth.signInWithEmailAndPassword(
+              email: courrielSaisi, password: passe.text);
+      final uid = c.user!.uid;
+      if (!(await base('users/$uid').get()).exists) {
+        await sauverProfil(uid, nom.text.trim(), courrielSaisi);
+      }
+      passe.clear();
+      if (mounted) setState(() => message = '');
+    } catch (_) {
+      if (mounted) {
+        setState(() => message =
+            'Échec. Vérifie le courriel et le mot de passe (6 caractères ou plus).');
+      }
+    }
+  }
+
+  Future<void> oubli() async {
+    try {
+      await FirebaseAuth.instance
+          .sendPasswordResetEmail(email: email.text.trim());
+      if (mounted) {
+        setState(() => message = 'Si le compte existe, un courriel est envoyé.');
+      }
+    } catch (_) {
+      if (mounted) setState(() => message = 'Entre un courriel valide.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) {
+      return const Page('Mon compte', [Text('Comptes non configurés.')]);
+    }
+    return StreamBuilder(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, _) {
+        final u = FirebaseAuth.instance.currentUser;
+        if (u == null || u.isAnonymous) {
+          return Page(inscription ? 'Inscription' : 'Connexion', [
+            if (inscription)
+              TextField(
+                  controller: nom,
+                  decoration: const InputDecoration(labelText: 'Nom')),
+            TextField(
+                controller: email,
+                decoration: const InputDecoration(labelText: 'Courriel')),
+            TextField(
+                controller: passe,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Mot de passe')),
+            if (inscription)
+              CheckboxListTile(
+                title: const Text(
+                    'J’accepte la politique de confidentialité.'),
+                value: accord,
+                onChanged: (v) => setState(() => accord = v ?? false),
+              ),
+            Text(message),
+            FilledButton(
+              onPressed: valider,
+              child: Text(inscription ? 'Créer mon compte' : 'Se connecter'),
+            ),
+            TextButton(
+              onPressed: () => setState(() {
+                inscription = !inscription;
+                message = '';
+              }),
+              child: Text(inscription
+                  ? 'J’ai déjà un compte'
+                  : 'Créer un compte'),
+            ),
+            if (!inscription)
+              TextButton(
+                  onPressed: oubli,
+                  child: const Text('Mot de passe oublié ?')),
+          ]);
+        }
+        return StreamBuilder(
+          stream: base('users/${u.uid}').onValue,
+          builder: (context, profil) => FutureBuilder(
+            future: base('admins/${u.uid}').get(),
+            builder: (context, admin) {
+              final p = profil.data?.snapshot;
+              final estAdmin = admin.data?.value == true;
+              final actif = p?.child('actif').value != false;
+              final estTech = actif && p?.child('role').value == 'tech';
+              return Page('Mon compte', [
+                Text('${p?.child('nom').value ?? ''}\n${u.email}'),
+                if (!actif) const Text('Ce compte est désactivé.'),
+                if (estTech || estAdmin)
+                  FilledButton.tonal(
+                    onPressed: () => aller(context, const EspaceTech()),
+                    child: const Text('Espace technicien'),
+                  ),
+                if (estAdmin)
+                  FilledButton(
+                    onPressed: () => aller(context, const PanelAdmin()),
+                    child: const Text('Panneau admin'),
+                  ),
+                TextButton(
+                  onPressed: () async {
+                    await base('techs/${u.uid}')
+                        .remove()
+                        .catchError((_) {});
+                    await FirebaseAuth.instance.signOut();
+                    await FirebaseAuth.instance.signInAnonymously();
+                  },
+                  child: const Text('Se déconnecter'),
+                ),
+              ]);
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+class PanelAdmin extends StatelessWidget {
+  const PanelAdmin({super.key});
+  @override
+  Widget build(BuildContext context) => Page('Panneau admin', [
+        FilledButton.icon(
+          icon: const Icon(Icons.person_add),
+          label: const Text('Ajouter un utilisateur'),
+          onPressed: () => showDialog(
+              context: context, builder: (_) => const Fiche()),
+        ),
+        StreamBuilder(
+          stream: base('users').onValue,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Accès refusé.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            return Column(children: [
+              for (final d in snap.data!.snapshot.children)
+                Card(
+                  child: ListTile(
+                    title: Text('${d.child('nom').value}'),
+                    subtitle: Text(
+                        '${d.child('email').value} · ${d.child('role').value}'
+                        '${d.child('actif').value == false ? ' · désactivé' : ''}'),
+                    trailing: const Icon(Icons.edit),
+                    onTap: () => showDialog(
+                        context: context, builder: (_) => Fiche(d)),
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]);
+}
+
+class Fiche extends StatefulWidget {
+  final DataSnapshot? d;
+  const Fiche([this.d, Key? key]) : super(key: key);
+  @override
+  State<Fiche> createState() => _FicheState();
+}
+
+class _FicheState extends State<Fiche> {
+  late final nom =
+      TextEditingController(text: '${widget.d?.child('nom').value ?? ''}');
+  final email = TextEditingController();
+  final passe = TextEditingController();
+  late bool tech = widget.d?.child('role').value == 'tech';
+  late bool actif = widget.d?.child('actif').value != false;
+  bool enCours = false;
+  String erreur = '';
+
+  @override
+  void dispose() {
+    nom.dispose();
+    email.dispose();
+    passe.dispose();
+    super.dispose();
+  }
+
+  Future<void> sauver() async {
+    setState(() => enCours = true);
+    final role = tech ? 'tech' : 'client';
+    try {
+      final d = widget.d;
+      if (d == null) {
+        // Application secondaire : l’admin reste connecté.
+        final autre = await Firebase.initializeApp(
+            name: 'creation', options: Firebase.app().options);
+        try {
+          final auth = FirebaseAuth.instanceFor(app: autre);
+          final c = await auth.createUserWithEmailAndPassword(
+              email: email.text.trim(), password: passe.text);
+          await sauverProfil(
+              c.user!.uid, nom.text.trim(), email.text.trim(), role);
+          await auth.signOut();
+        } finally {
+          await autre.delete();
+        }
+      } else {
+        await base('users/${d.key}')
+            .update({'nom': nom.text.trim(), 'role': role, 'actif': actif});
+        if (!tech || !actif) await base('techs/${d.key}').remove();
+      }
+      if (mounted) Navigator.pop(context);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          enCours = false;
+          erreur = 'L’enregistrement a échoué.';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(widget.d == null ? 'Nouvel utilisateur' : 'Modifier'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+                controller: nom,
+                decoration: const InputDecoration(labelText: 'Nom')),
+            if (widget.d == null) ...[
+              TextField(
+                  controller: email,
+                  decoration: const InputDecoration(labelText: 'Courriel')),
+              TextField(
+                  controller: passe,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                      labelText: 'Mot de passe temporaire')),
+            ],
+            SwitchListTile(
+                title: const Text('Technicien'),
+                value: tech,
+                onChanged: (v) => setState(() => tech = v)),
+            if (widget.d != null)
+              SwitchListTile(
+                  title: const Text('Compte actif'),
+                  value: actif,
+                  onChanged: (v) => setState(() => actif = v)),
+            Text(erreur),
+          ]),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: enCours ? null : sauver,
+              child: const Text('Enregistrer')),
+        ],
+      );
 }
