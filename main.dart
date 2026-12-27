@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -169,6 +168,7 @@ class Accueil extends StatelessWidget {
         const BandeauTech(),
         const AlerteDemandes(),
         const MesMessages(),
+        const AlerteSuivi(),
         const AlerteAvis(),
         const SizedBox(height: 12),
         const InfosDuJour(),
@@ -1280,7 +1280,7 @@ class Confidentialite extends StatelessWidget {
             'Responsable des renseignements personnels : $responsable, $courriel.\n\n'
             'Ce que nous recueillons : ton nom, ton courriel ou téléphone, la description du problème et les solutions consultées, seulement quand tu envoies une demande.\n\n'
             'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
-            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis et les propositions de contenu, et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
+            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis, les propositions de contenu, les appareils, rendez-vous, rapports et factures, et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
             'Tes droits : tu peux demander l’accès, la correction ou la suppression de tes renseignements à $courriel. Tu peux aussi porter plainte à la Commission d’accès à l’information du Québec.\n\n'
@@ -1678,6 +1678,8 @@ class _CompteState extends State<Compte> {
                   option(context, Icons.build_circle,
                       'Liste des problèmes corrigés',
                       const ListeTech('corriges')),
+                  option(context, Icons.event, 'Rendez-vous des clients',
+                      const RendezVousEquipe()),
                   option(context, Icons.post_add, 'Ajouter dans Apprendre',
                       const Conseils()),
                 ],
@@ -1711,6 +1713,8 @@ class PanelAdmin extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Page('Panneau admin', [
         option(context, Icons.people, 'Utilisateurs', const Utilisateurs()),
+        option(context, Icons.event, 'Rendez-vous des clients',
+            const RendezVousEquipe()),
         option(context, Icons.campaign, 'Bannière « À savoir »',
             const AnnonceAdmin()),
         option(context, Icons.chat, 'Messagerie',
@@ -1796,8 +1800,9 @@ class Utilisateurs extends StatelessWidget {
                         ),
                         TextButton.icon(
                           icon: const Icon(Icons.mail),
-                          label: const Text('Envoyer un message'),
-                          onPressed: () => ecrireAuClient(context, d.key!),
+                          label: const Text('Dossier et messages'),
+                          onPressed: () =>
+                              aller(context, DossierClient(d.key!)),
                         ),
                         SegmentedButton<String>(
                           segments: const [
@@ -2262,10 +2267,10 @@ class ListeTech extends StatelessWidget {
                     leading: mode == 'corriges'
                         ? null
                         : IconButton(
-                            tooltip: 'Écrire au client',
-                            icon: const Icon(Icons.mail),
-                            onPressed: () => ecrireAuClient(
-                                context, d.ref.parent!.key!),
+                            tooltip: 'Dossier du client',
+                            icon: const Icon(Icons.folder_shared),
+                            onPressed: () => aller(context,
+                                DossierClient(d.ref.parent!.key!)),
                           ),
                     trailing: mode == 'cours' || mode == 'distance'
                         ? PopupMenuButton<String>(
@@ -3338,6 +3343,15 @@ class _MonDossierState extends State<MonDossier> {
 
   @override
   Widget build(BuildContext context) => Page('Mon compte', [
+        option(context, Icons.devices, 'Mes appareils', Appareils(uid)),
+        option(context, Icons.event, 'Mes rendez-vous', const RendezVous()),
+        option(context, Icons.build_circle, 'Rappels d’entretien',
+            const Rappels()),
+        option(context, Icons.receipt_long, 'Mes rapports et factures',
+            Documents(uid)),
+        option(context, Icons.health_and_safety, 'Bilan de santé',
+            const Bilan()),
+        const Divider(height: 32),
         TextField(
             controller: nom,
             decoration: const InputDecoration(labelText: 'Nom')),
@@ -4174,7 +4188,12 @@ class Donnees extends StatelessWidget {
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
 const nouveautes = <String>{
-  'État des réseaux',
+  'Mes appareils',
+  'Mes rendez-vous',
+  'Rappels d’entretien',
+  'Mes rapports et factures',
+  'Bilan de santé',
+  'Rendez-vous des clients',
 };
 
 class Nouveau extends StatelessWidget {
@@ -4479,4 +4498,585 @@ class Reseaux extends StatelessWidget {
           onPressed: () => launchUrl(Uri.parse('https://downdetector.ca/')),
         ),
       ]);
+}
+
+// ───────────── Espace client ─────────────
+
+typedef Champ = (String cle, String libelle, int lignes);
+
+class Saisie extends StatefulWidget {
+  final String titre;
+  final List<Champ> champs;
+  const Saisie(this.titre, this.champs, {super.key});
+  @override
+  State<Saisie> createState() => _SaisieState();
+}
+
+class _SaisieState extends State<Saisie> {
+  late final saisies = {
+    for (final c in widget.champs) c.$1: TextEditingController()
+  };
+  String erreur = '';
+
+  @override
+  void dispose() {
+    for (final c in saisies.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(widget.titre),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final c in widget.champs)
+              TextField(
+                  controller: saisies[c.$1],
+                  minLines: c.$3,
+                  maxLines: c.$3,
+                  maxLength: c.$3 > 1 ? 1000 : 100,
+                  decoration: InputDecoration(labelText: c.$2)),
+            Text(erreur),
+          ]),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () {
+                final v = {
+                  for (final e in saisies.entries) e.key: e.value.text.trim()
+                };
+                // Le premier champ est obligatoire.
+                if (v[widget.champs.first.$1]!.isEmpty) {
+                  setState(() => erreur =
+                      'Remplis le champ « ${widget.champs.first.$2} ».');
+                  return;
+                }
+                Navigator.pop(context, v);
+              },
+              child: const Text('Enregistrer')),
+        ],
+      );
+}
+
+Future<Map<String, String>?> saisir(
+        BuildContext context, String titre, List<Champ> champs) =>
+    showDialog<Map<String, String>>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => Saisie(titre, champs));
+
+Future<void> tenter(BuildContext context, Future<void> Function() action) async {
+  try {
+    await action();
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('L’opération a échoué : $e')));
+    }
+  }
+}
+
+// Affiche les éléments d'un chemin, les plus récents en premier.
+Widget elements(String chemin, String vide, Widget Function(DataSnapshot) carte) =>
+    StreamBuilder(
+      stream: base(chemin).onValue,
+      builder: (context, snap) {
+        if (snap.hasError) return const Text('Accès refusé.');
+        if (!snap.hasData) return const LinearProgressIndicator();
+        final liste = snap.data!.snapshot.children.toList().reversed.toList();
+        if (liste.isEmpty) {
+          return Padding(
+              padding: const EdgeInsets.all(12), child: Text(vide));
+        }
+        return Column(children: [for (final d in liste) carte(d)]);
+      },
+    );
+
+String valeur(DataSnapshot d, String cle) => '${d.child(cle).value ?? ''}';
+
+String jourTexte(DateTime d) =>
+    '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+class Appareils extends StatelessWidget {
+  final String uid;
+  const Appareils(this.uid, {super.key});
+
+  Future<void> ajouter(BuildContext context) async {
+    final v = await saisir(context, 'Nouvel appareil', const [
+      ('nom', 'Appareil (ex. portable, imprimante)', 1),
+      ('modele', 'Marque et modèle', 1),
+      ('achat', 'Date d’achat (AAAA-MM-JJ)', 1),
+      ('garantie', 'Fin de garantie (AAAA-MM-JJ)', 1),
+      ('notes', 'Notes (aucun mot de passe)', 3),
+    ]);
+    if (v == null || !context.mounted) return;
+    await tenter(
+        context, () => base('dossier/$uid/appareils').push().set(v));
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Mes appareils', [
+        if (uid == monUid())
+          FilledButton.icon(
+              icon: const Icon(Icons.add),
+              label: const Text('Ajouter un appareil'),
+              onPressed: () => ajouter(context)),
+        elements(
+            'dossier/$uid/appareils',
+            'Aucun appareil pour le moment.',
+            (d) => Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.devices),
+                    title: Text(valeur(d, 'nom')),
+                    subtitle: Text('${valeur(d, 'modele')}\n'
+                        'Achat : ${valeur(d, 'achat')} · Garantie : ${valeur(d, 'garantie')}\n'
+                        '${valeur(d, 'notes')}'),
+                    trailing: uid == monUid()
+                        ? IconButton(
+                            tooltip: 'Supprimer',
+                            icon: const Icon(Icons.delete),
+                            onPressed: () =>
+                                tenter(context, () => d.ref.remove()))
+                        : null,
+                  ),
+                )),
+      ]);
+}
+
+class RendezVous extends StatefulWidget {
+  const RendezVous({super.key});
+  @override
+  State<RendezVous> createState() => _RendezVousState();
+}
+
+class _RendezVousState extends State<RendezVous> {
+  final sujet = TextEditingController();
+  String? jour, plage;
+  String type = 'Sur place', message = '';
+
+  @override
+  void dispose() {
+    sujet.dispose();
+    super.dispose();
+  }
+
+  // Les 10 prochains jours de semaine.
+  List<(String, String)> get jours {
+    const noms = ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.'];
+    final liste = <(String, String)>[];
+    var d = DateTime.now();
+    while (liste.length < 10) {
+      d = DateTime(d.year, d.month, d.day + 1);
+      if (d.weekday <= 5) {
+        liste.add((jourTexte(d), '${noms[d.weekday - 1]} ${d.day}/${d.month}'));
+      }
+    }
+    return liste;
+  }
+
+  Widget puces(List<(String, String)> choix, String? choisi,
+          void Function(String) action) =>
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final c in choix)
+          ChoiceChip(
+              label: Text(c.$2),
+              selected: choisi == c.$1,
+              onSelected: (_) => setState(() => action(c.$1))),
+      ]);
+
+  Future<void> demander() async {
+    if (jour == null || plage == null || sujet.text.trim().isEmpty) {
+      setState(() => message = 'Choisis un jour, une plage et écris le sujet.');
+      return;
+    }
+    await tenter(context, () async {
+      await base('dossier/${monUid()}/rdv').push().set({
+        'jour': jour,
+        'plage': plage,
+        'type': type,
+        'sujet': sujet.text.trim(),
+        'statut': 'Demandé',
+      });
+      sujet.clear();
+      if (mounted) {
+        setState(() => message =
+            'Demande envoyée. Attends la confirmation avant de compter dessus.');
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Mes rendez-vous', [
+        const Text('Jour souhaité'),
+        puces(jours, jour, (v) => jour = v),
+        const SizedBox(height: 12),
+        const Text('Plage'),
+        puces(const [
+          ('Avant-midi', 'Avant-midi'),
+          ('Après-midi', 'Après-midi'),
+          ('Soir', 'Soir'),
+        ], plage, (v) => plage = v),
+        const SizedBox(height: 12),
+        puces(const [
+          ('Sur place', 'Sur place'),
+          ('À distance', 'À distance'),
+        ], type, (v) => type = v),
+        TextField(
+            controller: sujet,
+            maxLength: 100,
+            decoration: const InputDecoration(labelText: 'Sujet')),
+        FilledButton(
+            onPressed: demander, child: const Text('Demander ce rendez-vous')),
+        if (message.isNotEmpty) Text(message),
+        const Divider(height: 32),
+        elements(
+            'dossier/${monUid()}/rdv',
+            'Aucun rendez-vous.',
+            (d) => Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.event),
+                    title: Text(
+                        '${valeur(d, 'jour')} · ${valeur(d, 'plage')} : ${valeur(d, 'statut')}'),
+                    subtitle: Text(
+                        '${valeur(d, 'type')} · ${valeur(d, 'sujet')}'),
+                    trailing: const {'Demandé', 'Confirmé'}
+                            .contains(valeur(d, 'statut'))
+                        ? TextButton(
+                            onPressed: () => tenter(context,
+                                () => d.ref.update({'statut': 'Annulé'})),
+                            child: const Text('Annuler'))
+                        : null,
+                  ),
+                )),
+      ]);
+}
+
+class Rappels extends StatelessWidget {
+  const Rappels({super.key});
+
+  // clé : (titre, nombre de jours, conseil)
+  static const taches = <String, (String, int, String)>{
+    'sauvegarde': ('Sauvegarder mes fichiers', 7, 'Voir « Protéger vos données ».'),
+    'maj': ('Faire les mises à jour', 30, 'Windows, cellulaire et navigateur.'),
+    'nettoyage': ('Nettoyer l’ordinateur', 180, 'Dépoussiérage, ordinateur éteint et débranché.'),
+    'antivirus': ('Vérifier l’antivirus', 365, 'Abonnement et date de renouvellement.'),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final chemin = 'dossier/${monUid()}/rappels';
+    return Page('Rappels d’entretien', [
+      const Text(
+          'Les rappels s’affichent ici et sur l’accueil. Aucun courriel n’est envoyé.'),
+      StreamBuilder(
+        stream: base(chemin).onValue,
+        builder: (context, snap) {
+          if (!snap.hasData) return const LinearProgressIndicator();
+          return Column(children: [
+            for (final t in taches.entries)
+              Builder(builder: (context) {
+                final v = snap.data!.snapshot.child(t.key).value;
+                final du = enRetard(v, t.value.$2);
+                return Card(
+                  child: ListTile(
+                    leading: Icon(du ? Icons.notification_important : Icons.check_circle,
+                        color: du ? Colors.orange : Colors.green),
+                    title: Text(t.value.$1),
+                    subtitle: Text('${t.value.$3}\n'
+                        '${v is int ? 'Dernière fois : ${jourTexte(DateTime.fromMillisecondsSinceEpoch(v))}' : 'Jamais noté'}'),
+                    trailing: TextButton(
+                        onPressed: () => tenter(
+                            context,
+                            () => base('$chemin/${t.key}')
+                                .set(ServerValue.timestamp)),
+                        child: const Text('Fait')),
+                  ),
+                );
+              }),
+          ]);
+        },
+      ),
+    ]);
+  }
+}
+
+bool enRetard(Object? dernier, int jours) =>
+    dernier is! int ||
+    DateTime.now().millisecondsSinceEpoch - dernier > jours * 86400000;
+
+class Documents extends StatelessWidget {
+  final String uid;
+  final bool equipe;
+  const Documents(this.uid, {this.equipe = false, super.key});
+
+  Future<void> creer(BuildContext context, String type) async {
+    final v = await saisir(context, type, [
+      const ('titre', 'Titre', 1),
+      if (type == 'Rapport') ...const [
+        ('fait', 'Ce qui a été fait', 4),
+        ('pieces', 'Pièces changées', 2),
+        ('conseils', 'Recommandations', 3),
+      ] else ...const [
+        ('fait', 'Détail', 5),
+        ('montant', 'Montant total avec taxes', 1),
+      ],
+    ]);
+    if (v == null || !context.mounted) return;
+    await tenter(
+        context,
+        () => base('dossier/$uid/documents').push().set({
+              ...v,
+              'type': type,
+              'date': jourTexte(DateTime.now()),
+              'statut': type == 'Soumission'
+                  ? 'En attente'
+                  : type == 'Facture'
+                      ? 'À payer'
+                      : 'Terminé',
+            }));
+  }
+
+  Widget carte(BuildContext context, DataSnapshot d) {
+    final type = valeur(d, 'type');
+    final statut = valeur(d, 'statut');
+    return Card(
+      child: ExpansionTile(
+        leading: Icon(type == 'Rapport' ? Icons.assignment : Icons.receipt_long),
+        title: Text('$type : ${valeur(d, 'titre')}'),
+        subtitle: Text('${valeur(d, 'date')} · $statut'),
+        childrenPadding: const EdgeInsets.all(12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SelectableText([
+            valeur(d, 'fait'),
+            if (valeur(d, 'pieces').isNotEmpty) 'Pièces : ${valeur(d, 'pieces')}',
+            if (valeur(d, 'conseils').isNotEmpty)
+              'Recommandations : ${valeur(d, 'conseils')}',
+            if (valeur(d, 'montant').isNotEmpty)
+              'Montant : ${valeur(d, 'montant')}',
+          ].join('\n\n')),
+          if (!equipe && type == 'Soumission' && statut == 'En attente')
+            Wrap(spacing: 8, children: [
+              FilledButton(
+                  onPressed: () => tenter(context,
+                      () => d.ref.update({'statut': 'Approuvée'})),
+                  child: const Text('Approuver')),
+              OutlinedButton(
+                  onPressed: () => tenter(
+                      context, () => d.ref.update({'statut': 'Refusée'})),
+                  child: const Text('Refuser')),
+            ]),
+          if (equipe && type == 'Facture' && statut == 'À payer')
+            TextButton(
+                onPressed: () => tenter(
+                    context, () => d.ref.update({'statut': 'Payée'})),
+                child: const Text('Marquer comme payée')),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      Page(equipe ? 'Documents du client' : 'Rapports et factures', [
+        if (equipe)
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final t in const ['Rapport', 'Soumission', 'Facture'])
+              FilledButton.tonalIcon(
+                  icon: const Icon(Icons.add),
+                  label: Text(t),
+                  onPressed: () => creer(context, t)),
+          ]),
+        elements('dossier/$uid/documents', 'Aucun document pour le moment.',
+            (d) => carte(context, d)),
+      ]);
+}
+
+class Bilan extends StatefulWidget {
+  const Bilan({super.key});
+  @override
+  State<Bilan> createState() => _BilanState();
+}
+
+class _BilanState extends State<Bilan> {
+  // (question, conseil si la réponse est non)
+  static const questions = [
+    ('As-tu fait une sauvegarde depuis 7 jours ?', 'Fais une sauvegarde sur un disque externe ou dans le nuage.'),
+    ('As-tu une copie ailleurs que sur ton ordinateur ?', 'Applique la règle 3-2-1.'),
+    ('La double vérification est-elle activée sur ton courriel ?', 'Active-la : voir Formation.'),
+    ('Utilises-tu un mot de passe différent par site ?', 'Utilise un gestionnaire de mots de passe.'),
+    ('Tes mises à jour sont-elles à jour ?', 'Mets à jour Windows, le cellulaire et le navigateur.'),
+    ('Un antivirus est-il actif ?', 'Vérifie Microsoft Defender ou ton antivirus.'),
+  ];
+  final reponses = <int, bool>{};
+
+  @override
+  Widget build(BuildContext context) {
+    final complet = reponses.length == questions.length;
+    final note = reponses.values.where((v) => v).length;
+    return Page('Bilan de santé', [
+      for (var i = 0; i < questions.length; i++)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(children: [
+              Text(questions[i].$1, textAlign: TextAlign.center),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, children: [
+                for (final r in const [true, false])
+                  ChoiceChip(
+                      label: Text(r ? 'Oui' : 'Non'),
+                      selected: reponses[i] == r,
+                      onSelected: (_) => setState(() => reponses[i] = r)),
+              ]),
+            ]),
+          ),
+        ),
+      if (complet)
+        Card(
+          color: Colors.indigo.shade900,
+          child: ListTile(
+            title: Text('Ta note : $note sur ${questions.length}',
+                style: const TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: Text(note == questions.length
+                ? 'Excellent ! Continue comme ça.'
+                : [
+                    for (var i = 0; i < questions.length; i++)
+                      if (reponses[i] == false) '• ${questions[i].$2}'
+                  ].join('\n')),
+          ),
+        ),
+    ]);
+  }
+}
+
+class DossierClient extends StatelessWidget {
+  final String uid;
+  const DossierClient(this.uid, {super.key});
+  @override
+  Widget build(BuildContext context) => Page('Dossier du client', [
+        option(context, Icons.devices, 'Appareils du client', Appareils(uid)),
+        option(context, Icons.receipt_long, 'Rapports, soumissions, factures',
+            Documents(uid, equipe: true)),
+        option(context, Icons.mail, 'Écrire au client',
+            Clavardage(uid, technicien: true)),
+      ]);
+}
+
+class RendezVousEquipe extends StatelessWidget {
+  const RendezVousEquipe({super.key});
+  @override
+  Widget build(BuildContext context) => Page('Rendez-vous des clients', [
+        StreamBuilder(
+          stream: base('dossier').onValue,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Accès refusé.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final liste = [
+              for (final c in snap.data!.snapshot.children)
+                for (final r in c.child('rdv').children)
+                  if (r.child('statut').value == 'Demandé' ||
+                      r.child('statut').value == 'Confirmé')
+                    (c.key!, r)
+            ]..sort((a, b) =>
+                valeur(a.$2, 'jour').compareTo(valeur(b.$2, 'jour')));
+            if (liste.isEmpty) return const Text('Aucun rendez-vous.');
+            return Column(children: [
+              for (final (uid, r) in liste)
+                Card(
+                  child: ListTile(
+                    leading: IconButton(
+                        tooltip: 'Dossier du client',
+                        icon: const Icon(Icons.folder_shared),
+                        onPressed: () => aller(context, DossierClient(uid))),
+                    title: Text(
+                        '${valeur(r, 'jour')} · ${valeur(r, 'plage')} : ${valeur(r, 'statut')}'),
+                    subtitle: Text(
+                        '${valeur(r, 'type')} · ${valeur(r, 'sujet')}'),
+                    trailing: PopupMenuButton<String>(
+                      onSelected: (v) => tenter(
+                          context, () => r.ref.update({'statut': v})),
+                      itemBuilder: (_) => [
+                        for (final v in ['Confirmé', 'Refusé', 'Terminé'])
+                          PopupMenuItem(value: v, child: Text(v)),
+                      ],
+                    ),
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]);
+}
+
+// Accueil : rendez-vous à confirmer (équipe) ou rappels à faire (client).
+class AlerteSuivi extends StatelessWidget {
+  const AlerteSuivi({super.key});
+
+  Widget carte(BuildContext context, IconData icone, int n, String titre,
+          Widget page) =>
+      Card(
+        child: ListTile(
+          leading: Badge(label: Text('$n'), child: Icon(icone, size: 32)),
+          title: Text(titre),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => aller(context, page),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, _) {
+        final uid = monUid();
+        if (uid == null) return const SizedBox.shrink();
+        return FutureBuilder(
+          key: ValueKey(uid),
+          future: estEquipe(),
+          builder: (context, e) {
+            if (!e.hasData) return const SizedBox.shrink();
+            final equipe = e.data!;
+            return StreamBuilder(
+              key: ValueKey('$uid $equipe'),
+              stream: base(equipe ? 'dossier' : 'dossier/$uid/rappels').onValue,
+              builder: (context, snap) {
+                final d = snap.data?.snapshot;
+                if (d == null) return const SizedBox.shrink();
+                if (equipe) {
+                  var n = 0;
+                  for (final c in d.children) {
+                    n += c
+                        .child('rdv')
+                        .children
+                        .where((r) => r.child('statut').value == 'Demandé')
+                        .length;
+                  }
+                  return n == 0
+                      ? const SizedBox.shrink()
+                      : carte(context, Icons.event, n,
+                          'Rendez-vous à confirmer', const RendezVousEquipe());
+                }
+                // Seulement les rappels que le client a déjà commencé à suivre.
+                final n = Rappels.taches.entries.where((t) {
+                  final v = d.child(t.key).value;
+                  return v != null && enRetard(v, t.value.$2);
+                }).length;
+                return n == 0
+                    ? const SizedBox.shrink()
+                    : carte(context, Icons.build_circle, n,
+                        'Entretien à faire', const Rappels());
+              },
+            );
+          },
+        );
+      },
+    );
+  }
 }
