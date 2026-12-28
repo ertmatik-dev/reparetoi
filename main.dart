@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'dart:math';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -620,7 +622,7 @@ class Solutions extends StatelessWidget {
                   const SizedBox(height: 8),
                   SelectableText(x.lien!),
                   FilledButton.tonal(
-                    onPressed: () => launchUrl(Uri.parse(x.lien!)),
+                    onPressed: () => ouvrirLien(context, x.lien!),
                     child: const Text('Ouvrir le site'),
                   ),
                   TextButton.icon(
@@ -818,8 +820,7 @@ class _FormulaireState extends State<Formulaire> {
                     'Écris-nous un court message sur Facebook pour qu’on puisse te répondre.',
                     textAlign: TextAlign.center),
                 FilledButton.tonal(
-                  onPressed: () => launchUrl(Uri.parse(facebookRsl),
-                      mode: LaunchMode.externalApplication),
+                  onPressed: () => ouvrirLien(context, facebookRsl),
                   child: const Text('Ouvrir notre page Facebook'),
                 ),
               ],
@@ -939,7 +940,7 @@ class _CartoucheState extends State<Cartouche> {
             child: ListTile(
               title: Text(l.key),
               subtitle: const Text('Toucher pour ouvrir'),
-              onTap: () => launchUrl(Uri.parse(l.value)),
+              onTap: () => ouvrirLien(context, l.value),
               trailing: IconButton(
                 icon: const Icon(Icons.copy),
                 tooltip: 'Copier le lien',
@@ -1445,6 +1446,48 @@ class OrdisClient extends StatelessWidget {
       Page('Ordinateurs du client', [ListeOrdis(uid)]);
 }
 
+// Sur cellulaire, un lien Facebook peut s’ouvrir dans l’application.
+Future<void> ouvrirLien(BuildContext context, String lien) async {
+  final url = Uri.tryParse(lien);
+  if (url == null) return;
+  final facebook = url.host == 'facebook.com' ||
+      url.host.endsWith('.facebook.com') ||
+      url.host == 'fb.com';
+  final mobile = defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+  if (!facebook || !mobile) {
+    await launchUrl(url, mode: LaunchMode.externalApplication);
+    return;
+  }
+  await showModalBottomSheet<void>(
+    context: context,
+    builder: (c) => SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(
+          leading: const Icon(Icons.facebook),
+          title: const Text('Ouvrir dans l’application Facebook'),
+          onTap: () {
+            launchUrl(
+                Uri.parse(
+                    'fb://facewebmodal/f?href=${Uri.encodeComponent(lien)}'),
+                webOnlyWindowName: '_self');
+            Navigator.pop(c);
+          },
+        ),
+        ListTile(
+          leading: const Icon(Icons.public),
+          title: const Text('Ouvrir dans le navigateur'),
+          subtitle: const Text('Si l’application ne s’ouvre pas'),
+          onTap: () {
+            launchUrl(url, mode: LaunchMode.externalApplication);
+            Navigator.pop(c);
+          },
+        ),
+      ]),
+    ),
+  );
+}
+
 // À REMPLIR avant la mise en ligne publique.
 const facebookRsl =
     'https://www.facebook.com/profile.php?id=61583045793534';
@@ -1467,8 +1510,7 @@ class Joindre extends StatelessWidget {
         FilledButton.tonalIcon(
           icon: const Icon(Icons.facebook),
           label: const Text('Nous écrire sur Facebook'),
-          onPressed: () => launchUrl(Uri.parse(facebookRsl),
-              mode: LaunchMode.externalApplication),
+          onPressed: () => ouvrirLien(context, facebookRsl),
         ),
         const SizedBox(height: 8),
         FilledButton(
@@ -3948,8 +3990,7 @@ class Contact extends StatelessWidget {
           child: ListTile(
             leading: const Icon(Icons.facebook),
             title: const Text('Nous contacter sur Facebook'),
-            onTap: () => launchUrl(Uri.parse(facebookRsl),
-                mode: LaunchMode.externalApplication),
+            onTap: () => ouvrirLien(context, facebookRsl),
           ),
         ),
       ]));
@@ -4163,7 +4204,7 @@ class Formation extends StatelessWidget {
             Text(x.texte),
             if (x.lien != null)
               TextButton(
-                onPressed: () => launchUrl(Uri.parse(x.lien!)),
+                onPressed: () => ouvrirLien(context, x.lien!),
                 child: const Text('Ouvrir le site officiel'),
               ),
           ],
@@ -5971,6 +6012,83 @@ String valeur(DataSnapshot d, String cle) => '${d.child(cle).value ?? ''}';
 String jourTexte(DateTime d) =>
     '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
+// Ce que le navigateur accepte de dire sur le téléphone. Tout n’est pas
+// disponible : l’iPhone en donne beaucoup moins qu’Android.
+Future<Map<String, String>> lireTelephone() async {
+  final infos = <String, String>{};
+  void essayer(void Function() lire) {
+    try {
+      lire();
+    } catch (_) {}
+  }
+
+  JSObject? nav;
+  essayer(() => nav = globalContext['navigator'] as JSObject?);
+  final n = nav;
+  if (n == null) return infos;
+  var agent = '';
+  essayer(() => agent = (n['userAgent'] as JSString).toDart);
+
+  final ios = RegExp(r'OS (\d+)[_.](\d+)').firstMatch(agent);
+  if (defaultTargetPlatform == TargetPlatform.iOS) {
+    if (ios != null) infos['Système'] = 'iOS ${ios[1]}.${ios[2]} (environ)';
+  } else {
+    infos['Système'] = 'Android';
+  }
+
+  // Chrome sur Android : modèle et version exacte.
+  try {
+    final donnees = n['userAgentData'] as JSObject?;
+    if (donnees != null) {
+      final r = await donnees
+          .callMethod<JSPromise<JSObject>>('getHighEntropyValues'.toJS,
+              <JSString>['model'.toJS, 'platformVersion'.toJS].toJS)
+          .toDart;
+      final modele = (r['model'] as JSString?)?.toDart ?? '';
+      final v = (r['platformVersion'] as JSString?)?.toDart ?? '';
+      if (modele.isNotEmpty) infos['Modèle'] = modele;
+      if (v.isNotEmpty && defaultTargetPlatform == TargetPlatform.android) {
+        infos['Système'] = 'Android ${v.split('.').first}';
+      }
+    }
+  } catch (_) {}
+
+  essayer(() {
+    final m = n['deviceMemory'] as JSNumber?;
+    if (m != null) {
+      final g = m.toDartDouble;
+      infos['Mémoire vive (environ)'] =
+          g >= 8 ? '8 Go ou plus' : '${g.toStringAsFixed(0)} Go';
+    }
+  });
+  essayer(() {
+    final c = n['hardwareConcurrency'] as JSNumber?;
+    if (c != null) infos['Cœurs du processeur'] = '${c.toDartInt}';
+  });
+  try {
+    if (n.has('getBattery')) {
+      final b = await n
+          .callMethod<JSPromise<JSObject>>('getBattery'.toJS)
+          .toDart;
+      final niveau = (b['level'] as JSNumber).toDartDouble;
+      infos['Batterie au moment du test'] = '${(niveau * 100).round()} %';
+    }
+  } catch (_) {}
+  essayer(() {
+    infos['Navigateur'] = agent.contains('SamsungBrowser')
+        ? 'Samsung Internet'
+        : agent.contains('CriOS') ||
+                (agent.contains('Chrome') && !agent.contains('Edg'))
+            ? 'Chrome'
+            : agent.contains('Firefox') || agent.contains('FxiOS')
+                ? 'Firefox'
+                : agent.contains('Safari')
+                    ? 'Safari'
+                    : 'Autre';
+  });
+  return infos;
+}
+
 class Appareils extends StatelessWidget {
   final String uid;
   const Appareils(this.uid, {super.key});
@@ -5988,6 +6106,46 @@ class Appareils extends StatelessWidget {
         context, () => base('dossier/$uid/appareils').push().set(v));
   }
 
+  Future<void> detecter(BuildContext context) async {
+    final ecran = MediaQuery.sizeOf(context);
+    final densite = MediaQuery.devicePixelRatioOf(context);
+    final infos = await lireTelephone();
+    if (!context.mounted) return;
+    infos['Écran (environ)'] =
+        '${(ecran.width * densite).round()} × ${(ecran.height * densite).round()} points';
+    final modele = infos.remove('Modèle') ??
+        (defaultTargetPlatform == TargetPlatform.iOS
+            ? 'iPhone ou iPad'
+            : 'Téléphone Android');
+    final notes = [for (final e in infos.entries) '${e.key} : ${e.value}']
+        .join('\n');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Ajouter ce téléphone ?'),
+        content: SingleChildScrollView(
+            child: Text('$modele\n$notes\n\n'
+                'Ton équipe de soutien pourra voir ces informations.')),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Ajouter')),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    await tenter(
+        context,
+        () => base('dossier/$uid/appareils').push().set({
+              'nom': 'Cellulaire',
+              'modele': modele,
+              'notes': notes,
+            }));
+  }
+
   @override
   Widget build(BuildContext context) => Page('Mes appareils', [
         if (uid == monUid())
@@ -5995,6 +6153,13 @@ class Appareils extends StatelessWidget {
               icon: const Icon(Icons.add),
               label: const Text('Ajouter un appareil'),
               onPressed: () => ajouter(context)),
+        if (uid == monUid() &&
+            (defaultTargetPlatform == TargetPlatform.android ||
+                defaultTargetPlatform == TargetPlatform.iOS))
+          OutlinedButton.icon(
+              icon: const Icon(Icons.smartphone),
+              label: const Text('Détecter ce téléphone'),
+              onPressed: () => detecter(context)),
         elements(
             'dossier/$uid/appareils',
             'Aucun appareil pour le moment.',
@@ -6002,9 +6167,14 @@ class Appareils extends StatelessWidget {
                   child: ListTile(
                     leading: const Icon(Icons.devices),
                     title: Text(valeur(d, 'nom')),
-                    subtitle: Text('${valeur(d, 'modele')}\n'
-                        'Achat : ${valeur(d, 'achat')} · Garantie : ${valeur(d, 'garantie')}\n'
-                        '${valeur(d, 'notes')}'),
+                    subtitle: Text([
+                      valeur(d, 'modele'),
+                      if (valeur(d, 'achat').isNotEmpty)
+                        'Achat : ${valeur(d, 'achat')}',
+                      if (valeur(d, 'garantie').isNotEmpty)
+                        'Garantie : ${valeur(d, 'garantie')}',
+                      valeur(d, 'notes'),
+                    ].where((l) => l.isNotEmpty).join('\n')),
                     trailing: uid == monUid()
                         ? IconButton(
                             tooltip: 'Supprimer',
@@ -6640,7 +6810,7 @@ class Commanditaires extends StatelessWidget {
                       child: InkWell(
                         borderRadius: BorderRadius.circular(12),
                         onTap: () =>
-                            launchUrl(Uri.parse(valeur(d, 'lien'))),
+                            ouvrirLien(context, valeur(d, 'lien')),
                         child: Container(
                           width: 150,
                           height: 90,
