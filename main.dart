@@ -2052,6 +2052,8 @@ class PanelAdmin extends StatelessWidget {
   Widget build(BuildContext context) => Page('Panneau admin', [
         grille(const [
           Tuile('Tickets', Icons.confirmation_number, page: Tickets()),
+          Tuile('Questions à répondre', Icons.help_center,
+              page: QuestionsEquipe()),
           Tuile('Facturation', Icons.request_quote, page: Facturation()),
           Tuile('Courriel aux clients', Icons.forward_to_inbox,
               page: CourrielClients()),
@@ -3408,6 +3410,279 @@ class AlerteFactures extends StatelessWidget {
       },
     );
   }
+}
+
+// « Demander une solution » : réponse gratuite publiée pour tous,
+// ou proposition d’un technicien si le problème est plus complexe.
+class DemanderSolution extends StatefulWidget {
+  const DemanderSolution({super.key});
+  @override
+  State<DemanderSolution> createState() => _DemanderSolutionState();
+}
+
+class _DemanderSolutionState extends State<DemanderSolution> {
+  final titre = TextEditingController();
+  final details = TextEditingController();
+  String message = '', recherche = '';
+  bool enCours = false;
+
+  @override
+  void dispose() {
+    titre.dispose();
+    details.dispose();
+    super.dispose();
+  }
+
+  Future<void> envoyer() async {
+    final uid = monUid();
+    if (uid == null || titre.text.trim().isEmpty) {
+      setState(() => message = 'Écris ta question.');
+      return;
+    }
+    setState(() => enCours = true);
+    try {
+      await base('questions/$uid').push().set({
+        'titre': titre.text.trim(),
+        'details': details.text.trim(),
+        'date': jourTexte(DateTime.now()),
+        'statut': 'En attente',
+      }).timeout(const Duration(seconds: 15));
+      // Avis à l’équipe par courriel (formulaire « rapport » de Netlify).
+      try {
+        await http.post(Uri.base.resolve('/__forms.html'), body: {
+          'form-name': 'rapport',
+          'ticket': 'Nouvelle question',
+          'technicien': '',
+          'client': '',
+          'rapport': '${titre.text.trim()}\n\n${details.text.trim()}',
+        }).timeout(const Duration(seconds: 20));
+      } catch (e) {
+        debugPrint('Courriel : $e');
+      }
+      titre.clear();
+      details.clear();
+      message = 'Question envoyée ✔ La réponse apparaîtra ici.';
+    } catch (e) {
+      message = 'L’envoi a échoué. Réessaie.';
+    }
+    if (mounted) setState(() => enCours = false);
+  }
+
+  Widget maQuestion(BuildContext context, DataSnapshot d) {
+    final statut = valeur(d, 'statut');
+    return Card(
+      child: ExpansionTile(
+        title: Text(valeur(d, 'titre')),
+        subtitle: Text(statut == 'Technicien'
+            ? 'Un technicien est recommandé'
+            : statut == 'Publiée'
+                ? 'Solution publiée ✔'
+                : 'En attente de réponse'),
+        childrenPadding: const EdgeInsets.all(12),
+        children: [
+          if (valeur(d, 'reponse').isNotEmpty)
+            SelectableText(valeur(d, 'reponse')),
+          if (statut == 'Technicien') ...[
+            const SizedBox(height: 8),
+            FilledButton.icon(
+                icon: const Icon(Icons.support_agent),
+                label: const Text('Demander un technicien'),
+                onPressed: () => aller(
+                    context,
+                    Formulaire('Question générale',
+                        description: valeur(d, 'titre')))),
+          ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Demander une solution', [
+        const Text(
+            'Pose ta question. Si le problème est simple, la solution est publiée gratuitement pour tous. Sinon, nous te proposerons un technicien.',
+            textAlign: TextAlign.center),
+        const SizedBox(height: 12),
+        SelonMembre((membre) {
+          final uid = monUid();
+          if (!membre || uid == null) {
+            return FilledButton(
+                onPressed: () => aller(context, const Compte()),
+                child: const Text('Crée un compte gratuit pour demander'));
+          }
+          return Column(children: [
+            TextField(
+                controller: titre,
+                maxLength: 150,
+                decoration: const InputDecoration(labelText: 'Ta question')),
+            TextField(
+                controller: details,
+                maxLength: 1500,
+                maxLines: 4,
+                decoration: const InputDecoration(
+                    labelText: 'Détails (sans mot de passe)')),
+            if (message.isNotEmpty)
+              Text(message, textAlign: TextAlign.center),
+            FilledButton(
+                onPressed: enCours ? null : envoyer,
+                child: const Text('Envoyer ma question')),
+            const Divider(height: 32),
+            const Text('Mes questions',
+                style: TextStyle(fontWeight: FontWeight.bold)),
+            elements('questions/$uid', 'Aucune question pour le moment.',
+                (d) => maQuestion(context, d)),
+          ]);
+        }),
+        const Divider(height: 32),
+        const Text('Solutions publiées',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        TextField(
+            decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search), labelText: 'Chercher'),
+            onChanged: (v) =>
+                setState(() => recherche = v.trim().toLowerCase())),
+        if (firebaseOk)
+          elements('solutionsPubliques', 'Aucune solution publiée.', (d) {
+            final t = '${valeur(d, 'titre')} ${valeur(d, 'solution')}';
+            if (!t.toLowerCase().contains(recherche)) {
+              return const SizedBox.shrink();
+            }
+            return Card(
+              child: ExpansionTile(
+                leading: const Icon(Icons.lightbulb),
+                title: Text(valeur(d, 'titre')),
+                childrenPadding: const EdgeInsets.all(12),
+                children: [
+                  SelectableText(valeur(d, 'solution')),
+                  FutureBuilder(
+                      future: estAdmin(),
+                      builder: (context, a) => a.data != true
+                          ? const SizedBox.shrink()
+                          : TextButton.icon(
+                              icon: const Icon(Icons.delete),
+                              label: const Text('Retirer'),
+                              onPressed: () =>
+                                  tenter(context, () => d.ref.remove()))),
+                ],
+              ),
+            );
+          }),
+      ]);
+}
+
+class QuestionsEquipe extends StatelessWidget {
+  const QuestionsEquipe({super.key});
+  @override
+  Widget build(BuildContext context) => Page('Questions à répondre', [
+        StreamBuilder(
+          stream: base('questions').onValue,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Accès refusé.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final liste = [
+              for (final c in snap.data!.snapshot.children)
+                for (final d in c.children)
+                  if (valeur(d, 'statut') == 'En attente') (c.key!, d)
+            ];
+            if (liste.isEmpty) return const Text('Aucune question en attente.');
+            return Column(children: [
+              for (final (uid, d) in liste)
+                Card(
+                  child: ListTile(
+                    title: Text(valeur(d, 'titre')),
+                    subtitle: Text(
+                        '${valeur(d, 'date')}\n${valeur(d, 'details')}'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => aller(
+                        context,
+                        RepondreQuestion(uid, d.key!, valeur(d, 'titre'),
+                            valeur(d, 'details'))),
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]);
+}
+
+class RepondreQuestion extends StatefulWidget {
+  final String uid, cle, question, details;
+  const RepondreQuestion(this.uid, this.cle, this.question, this.details,
+      {super.key});
+  @override
+  State<RepondreQuestion> createState() => _RepondreQuestionState();
+}
+
+class _RepondreQuestionState extends State<RepondreQuestion> {
+  late final titre = TextEditingController(text: widget.question);
+  final reponse = TextEditingController();
+  String message = '';
+  bool enCours = false;
+
+  @override
+  void dispose() {
+    titre.dispose();
+    reponse.dispose();
+    super.dispose();
+  }
+
+  Future<void> repondre(bool publier) async {
+    if (reponse.text.trim().isEmpty || titre.text.trim().isEmpty) {
+      setState(() => message = 'Écris le titre et la réponse.');
+      return;
+    }
+    setState(() => enCours = true);
+    try {
+      final chemin = 'questions/${widget.uid}/${widget.cle}';
+      // La question a pu être supprimée avec le compte.
+      if (!(await base(chemin).get()).exists) {
+        throw 'cette question n’existe plus';
+      }
+      await FirebaseDatabase.instance.ref().update({
+        '$chemin/statut': publier ? 'Publiée' : 'Technicien',
+        '$chemin/reponse': reponse.text.trim(),
+        // Ni nom ni détails du client dans la version publique.
+        if (publier)
+          'solutionsPubliques/${widget.cle}': {
+            'titre': titre.text.trim(),
+            'solution': reponse.text.trim(),
+            'date': jourTexte(DateTime.now()),
+          },
+      });
+      if (mounted) Navigator.pop(context);
+      return;
+    } catch (e) {
+      message = 'La réponse n’a pas été enregistrée : $e';
+    }
+    if (mounted) setState(() => enCours = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Répondre', [
+        SelectableText('${widget.question}\n\n${widget.details}'),
+        const SizedBox(height: 12),
+        TextField(
+            controller: titre,
+            maxLength: 150,
+            decoration: const InputDecoration(
+                labelText: 'Titre public (retire tout nom ou numéro)')),
+        TextField(
+            controller: reponse,
+            maxLength: 3000,
+            maxLines: 8,
+            decoration: const InputDecoration(labelText: 'Réponse')),
+        if (message.isNotEmpty) Text(message, textAlign: TextAlign.center),
+        FilledButton.icon(
+            icon: const Icon(Icons.public),
+            label: const Text('Simple : publier gratuitement pour tous'),
+            onPressed: enCours ? null : () => repondre(true)),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+            icon: const Icon(Icons.support_agent),
+            label: const Text('Complexe : proposer un technicien'),
+            onPressed: enCours ? null : () => repondre(false)),
+      ]);
 }
 
 class Devenir extends StatefulWidget {
@@ -5601,7 +5876,7 @@ class Donnees extends StatelessWidget {
 }
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
-const nouveautes = <String>{'Outils', 'Logiciels', 'Tickets', 'Facturation'};
+const nouveautes = <String>{'Outils', 'Logiciels', 'Tickets', 'Facturation', 'Demander une solution'};
 
 class Nouveau extends StatelessWidget {
   const Nouveau({super.key});
@@ -6641,6 +6916,8 @@ class AlerteSuivi extends StatelessWidget {
 List<Widget> outilsTech(BuildContext context) => [
                   option(context, Icons.confirmation_number,
                       'Tickets et rapports', const Tickets()),
+                  option(context, Icons.help_center, 'Questions à répondre',
+                      const QuestionsEquipe()),
                   option(context, Icons.chat, 'Messagerie',
                       const Conversations()),
                   option(context, Icons.screen_share, 'Soutien à distance',
@@ -7777,6 +8054,7 @@ class _SupprimerCompteState extends State<SupprimerCompte> {
       await FirebaseDatabase.instance.ref().update({
         'demandes/$uid': null,
         'tickets/$uid': null,
+        'questions/$uid': null,
         'chats/$uid': null,
         'dossier/$uid': null,
         'candidatures/$uid': null,
@@ -8511,6 +8789,8 @@ class TuilesAccueil extends StatelessWidget {
               const Tuile('Outils', Icons.handyman),
               const Tuile('Apprendre', Icons.lightbulb),
               const Tuile('Protéger vos données', Icons.shield),
+              const Tuile('Demander une solution', Icons.help_center,
+                  page: DemanderSolution()),
               if (membre)
                 const Tuile('Demander de l’aide', Icons.support_agent),
             ]),
