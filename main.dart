@@ -77,7 +77,7 @@ class App extends StatelessWidget {
           appBarTheme: const AppBarTheme(
               backgroundColor: Color(0xFF070B1F), centerTitle: true),
         ),
-        home: const Accueil(),
+        home: const Porte(),
       );
 }
 
@@ -117,7 +117,7 @@ class Page extends StatelessWidget {
         bottomNavigationBar: const SafeArea(
           child: Padding(
             padding: EdgeInsets.all(8),
-            child: Text('© 2026 RSL Informatique. Tous droits réservés. · Version $version',
+            child: Text('RépareToi · Une production RSL Informatique\n© 2026 Tous droits réservés · Version $version',
                 textAlign: TextAlign.center, style: TextStyle(fontSize: 11)),
           ),
         ),
@@ -155,12 +155,14 @@ class Accueil extends StatelessWidget {
           child: PopupMenuButton<String>(
             icon: const Icon(Icons.menu),
             onSelected: (v) {
+              if (v == 'qui') aller(context, const QuiSommesNous());
               if (v == 'joindre') aller(context, const Joindre());
               if (v == 'conf') aller(context, const Confidentialite());
               if (v == 'avis') aller(context, const DonnerAvis());
               if (v == 'contenu') aller(context, const ProposerContenu());
             },
             itemBuilder: (_) => const [
+              PopupMenuItem(value: 'qui', child: Text('Qui sommes-nous ?')),
               PopupMenuItem(value: 'joindre', child: Text('Nous joindre')),
               PopupMenuItem(value: 'conf', child: Text('Confidentialité')),
               PopupMenuItem(value: 'avis', child: Text('Donner mon avis')),
@@ -756,7 +758,7 @@ class _FormulaireState extends State<Formulaire> {
           ? [
               const Icon(Icons.check_circle, size: 80, color: Colors.green),
               const Text(
-                  'Ta demande est envoyée à RSL Informatique. Nous te contacterons pour fixer un rendez-vous.',
+                  'Ta demande est envoyée à l’équipe RépareToi. Nous te contacterons pour fixer un rendez-vous.',
                   textAlign: TextAlign.center),
               if (moyen == 'Chat' &&
                   firebaseOk &&
@@ -1399,16 +1401,18 @@ class OrdisClient extends StatelessWidget {
 // À REMPLIR avant la mise en ligne publique.
 const facebookRsl =
     'https://www.facebook.com/profile.php?id=61583045793534';
-const territoire = '[à compléter]';
-const delai = '[à compléter]';
-const responsable = '[à compléter]';
-const conservation = '[à compléter]';
+const territoire = 'Centre-du-Québec';
+const delai = 'variable selon les techniciens disponibles';
+const responsable = 'RSL Informatique';
+const conservation =
+    'les demandes, messages et fiches d’ordinateur sont conservés 2 ans après ta dernière activité, et les comptes inactifs depuis 2 ans sont supprimés. Les factures sont conservées 6 ans, comme l’exigent les lois fiscales';
 
 class Joindre extends StatelessWidget {
   const Joindre({super.key});
   @override
   Widget build(BuildContext context) => Page('Nous joindre', [
-        const Text('RSL Informatique, commercial et résidentiel\n'
+        const Text('RépareToi, une production de RSL Informatique\n'
+            'Informatique commerciale et résidentielle\n'
             'Service sur rendez-vous : support à distance, installation sur place et formation.\n\n'
             'Courriel : $courriel\n'
             'Territoire : $territoire\n'
@@ -1432,25 +1436,30 @@ class Confidentialite extends StatelessWidget {
   const Confidentialite({super.key});
   @override
   Widget build(BuildContext context) => Page('Confidentialité et sécurité', [
-        const Text('POLITIQUE DE CONFIDENTIALITÉ\n\n'
+        texteConfidentialite,
+      ]);
+}
+
+const texteConfidentialite = Text('POLITIQUE DE CONFIDENTIALITÉ\n\n'
             'Responsable des renseignements personnels : $responsable, $courriel.\n\n'
             'Ce que nous recueillons : ton nom, ton courriel ou téléphone, la description du problème et les solutions consultées, seulement quand tu envoies une demande.\n\n'
             'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
             'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis, les propositions de contenu, les appareils et les specs d’ordinateur envoyées par l’outil, rendez-vous, rapports et factures, et compte les visites et les personnes en ligne avec un identifiant anonyme. Si tu te connectes avec Google, Google nous transmet ton nom et ton courriel. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
+            'Invitations et crédits : si tu t’inscris avec un lien d’invitation, nous notons quel compte t’a invité. La personne qui t’a invité voit son nombre de crédits et d’invitations, et peut recevoir un bonus si tu utilises un service de technicien dans tes 30 premiers jours.\n\n'
+            'Supprimer toi-même : dans « Mon compte », le bouton « Supprimer mon compte » efface ton profil, tes demandes, ton clavardage et ton dossier. Les copies de demandes reçues par courriel et les factures ne sont pas effacées par ce bouton.\n\n'
             'Tes droits : tu peux demander l’accès, la correction ou la suppression de tes renseignements à $courriel. Tu peux aussi porter plainte à la Commission d’accès à l’information du Québec.\n\n'
             'SÉCURITÉ\n\n'
             'Les guides sont des conseils généraux. Sauvegarde tes fichiers avant une réparation.\n'
             'Odeur de brûlé ou batterie gonflée : arrête, débranche seulement si c’est sans danger et appelle un technicien.\n'
             'Fumée ou feu : sors et compose le 911.\n'
-            'Ne donne jamais un mot de passe ou un code de vérification.'),
-      ]);
-}
+            'Ne donne jamais un mot de passe ou un code de vérification.');
 
 DatabaseReference base(String chemin) => FirebaseDatabase.instance.ref(chemin);
 
 Future<void> compter() async {
+  await noterInvitation();
   try {
     final auth = FirebaseAuth.instance;
     try {
@@ -1468,6 +1477,7 @@ Future<void> compter() async {
       bloque.value = false;
       if (u != null && !u.isAnonymous) {
         noterConnexion(u.uid);
+        reclamerInvitation();
         acces = base('users/${u.uid}/actif').onValue.listen(
             (e) => bloque.value = e.snapshot.value == false,
             onError: (_) {});
@@ -1926,6 +1936,7 @@ class PanelAdmin extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Page('Panneau admin', [
         option(context, Icons.people, 'Utilisateurs', const Utilisateurs()),
+        option(context, Icons.toll, 'Crédits', const GererCredits()),
         option(context, Icons.handshake, 'Commanditaires',
             const GererCommanditaires()),
         option(context, Icons.computer, 'Ordinateurs des clients',
@@ -2256,13 +2267,21 @@ class Demandes extends StatelessWidget {
                           '${d.child('date').value}\n${d.child('description').value}'
                           '${d.child('statut').value == 'Terminée' ? '\n${corrigePar(d)}' : ''}'),
                       trailing: PopupMenuButton<String>(
-                        onSelected: (v) async => d.ref.update({
-                          'statut': v,
-                          if (v == 'En cours')
-                            'dateEnCours': ServerValue.timestamp,
-                          if (v == 'Terminée') 'dateFin': ServerValue.timestamp,
-                          if (v == 'Terminée') ...await signature(),
-                        }),
+                        onSelected: (v) async {
+                          await d.ref.update({
+                            'statut': v,
+                            if (v == 'En cours')
+                              'dateEnCours': ServerValue.timestamp,
+                            if (v == 'Terminée')
+                              'dateFin': ServerValue.timestamp,
+                            if (v == 'Terminée') ...await signature(),
+                          });
+                          if (v == 'Terminée' &&
+                              d.child('service').value != serviceAchat &&
+                              context.mounted) {
+                            await proposerBonus(context, client.key!);
+                          }
+                        },
                         itemBuilder: (_) => [
                           for (final v in ['Reçue', 'En cours', 'Terminée'])
                             PopupMenuItem(value: v, child: Text(v)),
@@ -2443,6 +2462,9 @@ class ListeTech extends StatelessWidget {
         'dateFin': ServerValue.timestamp,
         ...await signature(),
       });
+      if (d.child('service').value != serviceAchat && context.mounted) {
+        await proposerBonus(context, d.ref.parent!.key!);
+      }
     }
   }
 
@@ -3105,7 +3127,7 @@ const coursVpn = <Solution>[
       'Le VPN chiffre les données et ajoute un détour. La vitesse baisse souvent et le délai augmente.\n\n'
       'Elle varie selon la distance du serveur, son achalandage, ton Wi-Fi, la puissance de l’appareil et ton forfait. Pour comparer, fais le test de vitesse avec et sans VPN, si ton employeur le permet.'),
   Solution('Forfait recommandé pour le télétravail avec VPN',
-      'Minimum suggéré par RSL : 50 Mb/s en téléchargement et 10 Mb/s en envoi, pour une personne.\n\n'
+      'Minimum suggéré par RépareToi : 50 Mb/s en téléchargement et 10 Mb/s en envoi, pour une personne.\n\n'
       'Avec appels vidéo fréquents, gros fichiers ou plusieurs personnes : 100 Mb/s et 20 Mb/s ou plus. Vérifie aussi les exigences de ton employeur.'),
 ];
 
@@ -3692,6 +3714,8 @@ class _MonDossierState extends State<MonDossier> {
             child: const Text('Changer mon mot de passe')),
         if (message.isNotEmpty) Card(child: ListTile(title: Text(message))),
         const Divider(height: 32),
+        const CarteCredits(),
+        const Divider(height: 32),
         const Text('Mes demandes',
             style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
         StreamBuilder(
@@ -3718,6 +3742,8 @@ class _MonDossierState extends State<MonDossier> {
             const Devenir()),
         option(context, Icons.share, 'Recommander l’application à un ami',
             const Partager()),
+        const Divider(height: 32),
+        const SupprimerCompte(),
       ]);
 }
 
@@ -4773,7 +4799,7 @@ class Reseaux extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Page('État des réseaux', [
         const Text(
-            'Ces informations sont inscrites par l’équipe RSL. Ce n’est pas un état officiel des compagnies.',
+            'Ces informations sont inscrites par l’équipe RépareToi. Ce n’est pas un état officiel des compagnies.',
             textAlign: TextAlign.center),
         const SizedBox(height: 12),
         if (!firebaseOk)
@@ -5283,6 +5309,7 @@ class DossierClient extends StatelessWidget {
   const DossierClient(this.uid, {super.key});
   @override
   Widget build(BuildContext context) => Page('Dossier du client', [
+        CreditsEquipe(uid),
         option(context, Icons.devices, 'Appareils du client', Appareils(uid)),
         option(context, Icons.computer, 'Specs de ses ordinateurs',
             OrdisClient(uid)),
@@ -5832,4 +5859,809 @@ class _AvisCellulaireState extends State<AvisCellulaire> {
       ),
     );
   }
+}
+
+class QuiSommesNous extends StatelessWidget {
+  const QuiSommesNous({super.key});
+
+  Widget bloc(IconData icone, String titre, String texte) => Card(
+        child: ListTile(
+          leading: Icon(icone, color: const Color(0xFF00E5FF), size: 32),
+          title: Text(titre,
+              style: const TextStyle(fontWeight: FontWeight.bold)),
+          subtitle: Text(texte),
+        ),
+      );
+
+  List<Widget> presentation() => [
+        const Text(
+            'Chez RépareToi, nous pensons que tu peux régler toi-même tes problèmes informatiques de base, sans payer.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 16),
+        bloc(Icons.build, 'Répare toi-même',
+            'Des solutions simples, étape par étape, et gratuites.'),
+        bloc(Icons.school, 'Apprends et évolue',
+            'Chaque problème réglé t’aide à mieux comprendre tes appareils.'),
+        bloc(Icons.engineering, 'Un technicien quand ça se complique',
+            'Si le problème est trop avancé, un technicien est là pour le corriger.'),
+        const SizedBox(height: 8),
+        const Text(
+            'Ici, tu paies pour faire régler un vrai problème, pas pour un simple conseil.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 18, color: Color(0xFF00E5FF))),
+        const SizedBox(height: 12),
+        const Text('RépareToi est une production de RSL Informatique.',
+            textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),
+      ];
+
+  @override
+  Widget build(BuildContext context) => Page('Qui sommes-nous ?', [
+        ...presentation(),
+        const SizedBox(height: 12),
+        FilledButton(
+          onPressed: () =>
+              aller(context, const Contact('Question générale')),
+          child: const Text('Demander de l’aide'),
+        ),
+      ]);
+}
+
+// Écran de bienvenue à la première visite (mémorisé dans le navigateur).
+class Porte extends StatefulWidget {
+  const Porte({super.key});
+  @override
+  State<Porte> createState() => _PorteState();
+}
+
+class _PorteState extends State<Porte> {
+  static const cle = 'bienvenue_vue';
+  bool? vue;
+
+  @override
+  void initState() {
+    super.initState();
+    lire();
+  }
+
+  Future<void> lire() async {
+    var v = false;
+    try {
+      v = (await SharedPreferences.getInstance()).getBool(cle) ?? false;
+    } catch (_) {}
+    if (mounted) setState(() => vue = v);
+  }
+
+  Future<void> continuer() async {
+    setState(() => vue = true);
+    try {
+      await (await SharedPreferences.getInstance()).setBool(cle, true);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (vue == null) return const Scaffold();
+    if (vue!) return const Accueil();
+    return Scaffold(
+      appBar: AppBar(title: const Text('Bienvenue sur RépareToi')),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 800),
+            child: ListView(padding: const EdgeInsets.all(16), children: [
+              ...const QuiSommesNous().presentation(),
+              const Divider(height: 40),
+              texteConfidentialite,
+            ]),
+          ),
+        ),
+      ),
+      // Toujours visible, sans avoir à défiler jusqu’au bas.
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: FilledButton(
+            style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(52)),
+            onPressed: continuer,
+            child: const Text('Continuer'),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// Le client efface lui-même son compte et ses données.
+class SupprimerCompte extends StatefulWidget {
+  const SupprimerCompte({super.key});
+  @override
+  State<SupprimerCompte> createState() => _SupprimerCompteState();
+}
+
+class _SupprimerCompteState extends State<SupprimerCompte> {
+  late final Future<bool> estClient = verifier();
+  String message = '';
+  bool enCours = false;
+
+  // Les comptes admin et technicien sont gérés par l’admin.
+  Future<bool> verifier() => estUnClient();
+
+  Future<void> supprimer() async {
+    final u = FirebaseAuth.instance.currentUser;
+    if (u == null) return;
+    final google = u.providerData.any((p) => p.providerId == 'google.com');
+    final passe = TextEditingController();
+    final oui = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Supprimer mon compte ?'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text(
+                'Ton profil, tes demandes, ton clavardage, tes appareils, '
+                'rendez-vous, rapports et factures seront effacés du site. '
+                'C’est définitif. Garde une copie de tes factures avant.\n\n'
+                'Les copies reçues par courriel ne sont pas effacées : '
+                'écris à $courriel pour les faire supprimer.'),
+            if (!google)
+              TextField(
+                  controller: passe,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                      labelText: 'Ton mot de passe pour confirmer')),
+          ]),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Oui, supprimer')),
+        ],
+      ),
+    );
+    final motSaisi = passe.text;
+    if (oui != true || !mounted) return;
+    final navigateur = Navigator.of(context);
+    final messages = ScaffoldMessenger.of(context);
+    setState(() {
+      enCours = true;
+      message = '';
+    });
+    try {
+      // On vérifie l’identité AVANT d’effacer quoi que ce soit.
+      if (google) {
+        await u.reauthenticateWithPopup(GoogleAuthProvider());
+      } else {
+        await u.reauthenticateWithCredential(EmailAuthProvider.credential(
+            email: u.email ?? '', password: motSaisi));
+      }
+      final uid = u.uid;
+      await FirebaseDatabase.instance.ref().update({
+        'demandes/$uid': null,
+        'chats/$uid': null,
+        'dossier/$uid': null,
+        'candidatures/$uid': null,
+        'credits/$uid': null,
+        'users/$uid': null,
+      });
+      await u.delete();
+      try {
+        await (await SharedPreferences.getInstance()).remove(cle);
+      } catch (_) {}
+      await FirebaseAuth.instance.signInAnonymously();
+      navigateur.popUntil((r) => r.isFirst);
+      messages.showSnackBar(
+          const SnackBar(content: Text('Ton compte a été supprimé.')));
+    } catch (e) {
+      final code = e is FirebaseException ? e.code : '$e';
+      if (mounted) {
+        setState(() {
+          enCours = false;
+          message = switch (code) {
+            'wrong-password' ||
+            'invalid-credential' =>
+              'Mot de passe incorrect.',
+            'permission-denied' =>
+              'Suppression refusée. Écris à $courriel.',
+            'network-request-failed' => 'Pas de connexion Internet.',
+            _ => 'La suppression a échoué. Code : $code',
+          };
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<bool>(
+        future: estClient,
+        builder: (context, snap) {
+          if (snap.data != true) return const SizedBox.shrink();
+          return Column(children: [
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.redAccent),
+              onPressed: enCours ? null : supprimer,
+              icon: const Icon(Icons.delete_forever),
+              label: Text(
+                  enCours ? 'Suppression…' : 'Supprimer mon compte'),
+            ),
+            if (message.isNotEmpty)
+              Card(child: ListTile(title: Text(message))),
+          ]);
+        },
+      );
+}
+
+// ---------- Crédits d’aide ----------
+const creditsParInvitation = 10;
+const maxInvitations = 10;
+const creditsBonusService = 30;
+const joursBonus = 30;
+// Ce que les crédits permettent d’obtenir : modifie les montants ici.
+const tarifsCredits = <String, int>{
+  'Question au technicien par clavardage': 10,
+  'Aide à distance, 30 minutes': 30,
+  'Aide à distance, 1 heure': 60,
+};
+
+// Garde le code reçu dans le lien d’invitation jusqu’à la création du compte.
+Future<void> noterInvitation() async {
+  try {
+    final code = Uri.base.queryParameters['invite'];
+    if (code == null || !RegExp(r'^[A-Za-z0-9]{10,128}$').hasMatch(code)) {
+      return;
+    }
+    await (await SharedPreferences.getInstance()).setString('invite', code);
+  } catch (_) {}
+}
+
+// Donne les crédits à l’invitant dès la première connexion du nouveau compte.
+Future<void> reclamerInvitation() async {
+  try {
+    final p = await SharedPreferences.getInstance();
+    final parrain = p.getString('invite');
+    final u = FirebaseAuth.instance.currentUser;
+    if (parrain == null || u == null || u.isAnonymous) return;
+    final cree = u.metadata.creationTime;
+    // Seulement pour un nouveau compte, pas pour soi-même.
+    if (parrain == u.uid ||
+        (cree != null && DateTime.now().difference(cree).inDays > 30)) {
+      await p.remove('invite');
+      return;
+    }
+    if (!(await base('filleuls/${u.uid}').get()).exists) {
+      await FirebaseDatabase.instance.ref().update({
+        'filleuls/${u.uid}': parrain,
+        'filleulsDate/${u.uid}': ServerValue.timestamp,
+        'credits/$parrain/solde': ServerValue.increment(creditsParInvitation),
+        'credits/$parrain/invites': ServerValue.increment(1),
+      });
+    }
+    await p.remove('invite');
+  } catch (_) {
+    // On réessaiera à la prochaine visite.
+  }
+}
+
+List<Widget> historiqueCredits(DataSnapshot credits) => [
+      for (final h
+          in credits.child('historique').children.toList().reversed.take(10))
+        ListTile(
+          dense: true,
+          title: Text('${h.child('motif').value}'),
+          trailing: Text('${h.child('montant').value}'),
+          subtitle: Text('${h.child('date').value}'),
+        ),
+    ];
+
+class CarteCredits extends StatefulWidget {
+  const CarteCredits({super.key});
+  @override
+  State<CarteCredits> createState() => _CarteCreditsState();
+}
+
+class _CarteCreditsState extends State<CarteCredits> {
+  final String uid = monUid() ?? '';
+  late final flux = base('credits/$uid').onValue;
+
+  @override
+  void initState() {
+    super.initState();
+    reclamerInvitation();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (uid.isEmpty) return const SizedBox.shrink();
+    final lien = '${Uri.base.origin}/?invite=$uid';
+    return StreamBuilder(
+      stream: flux,
+      builder: (context, snap) {
+        if (snap.hasError) return const Text('Crédits indisponibles.');
+        if (!snap.hasData) return const LinearProgressIndicator();
+        final c = snap.data!.snapshot;
+        final solde = (c.child('solde').value as num?)?.toInt() ?? 0;
+        final invites = (c.child('invites').value as num?)?.toInt() ?? 0;
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Row(children: [
+                    Expanded(
+                        child: Text('Mes crédits',
+                            style: TextStyle(
+                                fontSize: 20, fontWeight: FontWeight.bold))),
+                    Nouveau(),
+                  ]),
+                  Text('$solde crédits',
+                      style: const TextStyle(
+                          fontSize: 34, fontWeight: FontWeight.bold)),
+                  const AjouterCredits(),
+                  const SizedBox(height: 8),
+                  const Text(
+                      'Invite quelqu’un : tu reçois $creditsParInvitation crédits '
+                      'quand il crée son compte avec ton lien et se connecte.'),
+                  const Text(
+                      'Bonus : $creditsBonusService crédits de plus s’il reçoit '
+                      'un service d’un technicien dans ses $joursBonus premiers jours.'),
+                  Text('Invitations réussies : $invites sur $maxInvitations'),
+                  if (invites < maxInvitations) ...[
+                    const SizedBox(height: 8),
+                    SelectableText(lien),
+                    FilledButton.icon(
+                      icon: const Icon(Icons.copy),
+                      label: const Text('Copier mon lien d’invitation'),
+                      onPressed: () async {
+                        final messages = ScaffoldMessenger.of(context);
+                        await Clipboard.setData(ClipboardData(
+                            text:
+                                'Essaie RépareToi pour régler tes problèmes d’ordinateur : $lien'));
+                        messages.showSnackBar(const SnackBar(
+                            content: Text('Lien copié. Envoie-le à un ami !')));
+                      },
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  const Text('Avec tes crédits',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  for (final t in tarifsCredits.entries)
+                    Text('• ${t.key} : ${t.value} crédits'),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: solde <= 0
+                        ? null
+                        : () => aller(
+                            context, const Contact('Aide avec mes crédits')),
+                    child: const Text('Demander un technicien'),
+                  ),
+                  const Text(
+                      'Les crédits n’ont aucune valeur en argent et ne sont pas transférables. '
+                      'Selon les techniciens disponibles.',
+                      style: TextStyle(fontSize: 12)),
+                  ...historiqueCredits(c),
+                ]),
+          ),
+        );
+      },
+    );
+  }
+}
+
+// Vue du technicien : voir le solde et retirer les crédits utilisés.
+class CreditsEquipe extends StatefulWidget {
+  final String uid;
+  const CreditsEquipe(this.uid, {super.key});
+  @override
+  State<CreditsEquipe> createState() => _CreditsEquipeState();
+}
+
+class _CreditsEquipeState extends State<CreditsEquipe> {
+  late final flux = base('credits/${widget.uid}').onValue;
+  bool enCours = false;
+
+  Future<void> changer(int montant, String motif) async {
+    final messages = ScaffoldMessenger.of(context);
+    final oui = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Confirmer'),
+        content: Text('$motif : $montant crédits ?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Confirmer')),
+        ],
+      ),
+    );
+    if (oui != true || !mounted) return;
+    setState(() => enCours = true);
+    try {
+      final d = DateTime.now();
+      final id = base('credits/${widget.uid}/historique').push().key;
+      await base('credits/${widget.uid}').update({
+        'solde': ServerValue.increment(montant),
+        'historique/$id': {
+          'montant': montant,
+          'motif': motif,
+          'date': '${d.day}/${d.month}/${d.year}',
+          'par': FirebaseAuth.instance.currentUser?.uid,
+        },
+      });
+    } catch (_) {
+      messages.showSnackBar(const SnackBar(
+          content: Text('Impossible : solde insuffisant ou accès refusé.')));
+    }
+    if (mounted) setState(() => enCours = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+        stream: flux,
+        builder: (context, snap) {
+          if (snap.hasError) return const Text('Crédits : accès refusé.');
+          if (!snap.hasData) return const LinearProgressIndicator();
+          final c = snap.data!.snapshot;
+          final solde = (c.child('solde').value as num?)?.toInt() ?? 0;
+          final invites = (c.child('invites').value as num?)?.toInt() ?? 0;
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('Crédits : $solde  (invitations : $invites)',
+                        style: const TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.bold)),
+                    for (final t in tarifsCredits.entries)
+                      OutlinedButton(
+                        onPressed: enCours || solde < t.value
+                            ? null
+                            : () => changer(-t.value, t.key),
+                        child: Text('Utiliser ${t.value} : ${t.key}'),
+                      ),
+                    BoutonBonus(widget.uid),
+                    TextButton(
+                      onPressed: enCours
+                          ? null
+                          : () => changer(10, 'Ajout par l’équipe'),
+                      child: const Text('Ajouter 10 crédits'),
+                    ),
+                    ...historiqueCredits(c),
+                  ]),
+            ),
+          );
+        },
+      );
+}
+
+// Retourne la personne à récompenser, ou null si le bonus ne s’applique pas.
+Future<String?> parrainAdmissible(String filleul) async {
+  try {
+    if ((await base('bonus/$filleul').get()).exists) return null;
+    final date = (await base('filleulsDate/$filleul').get()).value as num?;
+    if (date == null) return null;
+    final age = DateTime.now().millisecondsSinceEpoch - date.toInt();
+    if (age > joursBonus * 24 * 60 * 60 * 1000) return null;
+    return (await base('filleuls/$filleul').get()).value as String?;
+  } catch (_) {
+    return null;
+  }
+}
+
+// Demande au technicien de confirmer avant de donner le bonus (une seule fois).
+Future<bool> proposerBonus(BuildContext context, String filleul) async {
+  final parrain = await parrainAdmissible(filleul);
+  if (parrain == null || !context.mounted) return false;
+  final messages = ScaffoldMessenger.of(context);
+  final oui = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Bonus d’invitation'),
+      content: const Text(
+          'Ce client a été invité depuis moins de $joursBonus jours. '
+          'As-tu vraiment rendu un service ? La personne qui l’a invité '
+          'recevra $creditsBonusService crédits.'),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Non')),
+        FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Oui, service rendu')),
+      ],
+    ),
+  );
+  if (oui != true) return false;
+  try {
+    final d = DateTime.now();
+    final id = base('credits/$parrain/historique').push().key;
+    await FirebaseDatabase.instance.ref().update({
+      'bonus/$filleul': true,
+      'credits/$parrain/solde': ServerValue.increment(creditsBonusService),
+      'credits/$parrain/historique/$id': {
+        'montant': creditsBonusService,
+        'motif': 'Bonus d’invitation',
+        'date': '${d.day}/${d.month}/${d.year}',
+        'par': FirebaseAuth.instance.currentUser?.uid,
+      },
+    });
+    messages.showSnackBar(
+        const SnackBar(content: Text('Bonus ajouté à la personne qui invite.')));
+    return true;
+  } catch (_) {
+    messages.showSnackBar(
+        const SnackBar(content: Text('Le bonus n’a pas pu être ajouté.')));
+    return false;
+  }
+}
+
+// Pour un service rendu sans demande à terminer (ex. clavardage).
+class BoutonBonus extends StatefulWidget {
+  final String filleul;
+  const BoutonBonus(this.filleul, {super.key});
+  @override
+  State<BoutonBonus> createState() => _BoutonBonusState();
+}
+
+class _BoutonBonusState extends State<BoutonBonus> {
+  late Future<String?> parrain = parrainAdmissible(widget.filleul);
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String?>(
+        future: parrain,
+        builder: (context, snap) {
+          if (snap.data == null) return const SizedBox.shrink();
+          return FilledButton.tonal(
+            onPressed: () async {
+              if (await proposerBonus(context, widget.filleul) && mounted) {
+                setState(() => parrain = Future.value(null));
+              }
+            },
+            child: const Text('Service rendu : bonus à la personne qui invite'),
+          );
+        },
+      );
+}
+
+// Admin : ajouter (ou retirer) des crédits à n’importe quel utilisateur.
+class GererCredits extends StatefulWidget {
+  const GererCredits({super.key});
+  @override
+  State<GererCredits> createState() => _GererCreditsState();
+}
+
+class _GererCreditsState extends State<GererCredits> {
+  late final flux = base('users').onValue;
+  String cherche = '';
+
+  Future<void> ajuster(String uid, String nom, int signe) async {
+    final montant = TextEditingController(text: '10');
+    final motif = TextEditingController();
+    final messages = ScaffoldMessenger.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(
+            '${signe > 0 ? 'Ajouter des crédits à' : 'Retirer des crédits à'} $nom'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+                controller: montant,
+                keyboardType: TextInputType.number,
+                decoration:
+                    const InputDecoration(labelText: 'Nombre de crédits')),
+            TextField(
+                controller: motif,
+                maxLength: 80,
+                decoration: const InputDecoration(
+                    labelText: 'Raison (visible par le client)')),
+          ]),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Confirmer')),
+        ],
+      ),
+    );
+    final n = int.tryParse(montant.text.trim()) ?? 0;
+    final raison = motif.text.trim();
+    if (ok != true) return;
+    if (n < 1 || n > 1000) {
+      messages.showSnackBar(const SnackBar(
+          content: Text('Écris un nombre entre 1 et 1000.')));
+      return;
+    }
+    try {
+      final d = DateTime.now();
+      final id = base('credits/$uid/historique').push().key;
+      await base('credits/$uid').update({
+        'solde': ServerValue.increment(n * signe),
+        'historique/$id': {
+          'montant': n * signe,
+          'motif': raison.isNotEmpty
+              ? raison
+              : (signe > 0 ? 'Ajout par l’équipe' : 'Retrait par l’équipe'),
+          'date': '${d.day}/${d.month}/${d.year}',
+          'par': FirebaseAuth.instance.currentUser?.uid,
+        },
+      });
+      messages.showSnackBar(SnackBar(content: Text('Fait pour $nom ✔')));
+    } catch (_) {
+      messages.showSnackBar(const SnackBar(
+          content: Text('Impossible : solde insuffisant ou accès refusé.')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Crédits', [
+        TextField(
+          decoration: const InputDecoration(
+              labelText: 'Chercher par nom ou courriel',
+              prefixIcon: Icon(Icons.search)),
+          onChanged: (v) => setState(() => cherche = v.trim().toLowerCase()),
+        ),
+        StreamBuilder(
+          stream: flux,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Accès refusé.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final liste = snap.data!.snapshot.children
+                .where((d) =>
+                    '${d.child('nom').value} ${d.child('email').value}'
+                        .toLowerCase()
+                        .contains(cherche))
+                .toList();
+            if (liste.isEmpty) return const Text('Aucun utilisateur trouvé.');
+            return Column(children: [
+              for (final d in liste)
+                Card(
+                  key: ValueKey(d.key),
+                  child: ListTile(
+                    title: Text('${d.child('nom').value}'),
+                    subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('${d.child('email').value}'),
+                          SoldeCredits(d.key!),
+                        ]),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      IconButton(
+                        tooltip: 'Retirer des crédits',
+                        icon: const Icon(Icons.remove_circle_outline),
+                        onPressed: () => ajuster(
+                            d.key!, '${d.child('nom').value}', -1),
+                      ),
+                      IconButton(
+                        tooltip: 'Ajouter des crédits',
+                        icon: const Icon(Icons.add_circle),
+                        onPressed: () => ajuster(
+                            d.key!, '${d.child('nom').value}', 1),
+                      ),
+                    ]),
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]);
+}
+
+class SoldeCredits extends StatefulWidget {
+  final String uid;
+  const SoldeCredits(this.uid, {super.key});
+  @override
+  State<SoldeCredits> createState() => _SoldeCreditsState();
+}
+
+class _SoldeCreditsState extends State<SoldeCredits> {
+  late final flux = base('credits/${widget.uid}/solde').onValue;
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+        stream: flux,
+        builder: (context, snap) => Text(
+            snap.hasData
+                ? '${snap.data!.snapshot.value ?? 0} crédits'
+                : '…',
+            style: const TextStyle(fontWeight: FontWeight.bold)),
+      );
+}
+
+const serviceAchat = 'Achat de crédits';
+
+Future<bool> estUnClient() async {
+  final uid = monUid();
+  if (uid == null) return false;
+  try {
+    if ((await base('admins/$uid').get()).value == true) return false;
+    return (await base('users/$uid/role').get()).value != 'tech';
+  } catch (_) {
+    return false;
+  }
+}
+
+// Le client demande des crédits ; l’admin les ajoute après entente du prix.
+class AjouterCredits extends StatefulWidget {
+  const AjouterCredits({super.key});
+  @override
+  State<AjouterCredits> createState() => _AjouterCreditsState();
+}
+
+class _AjouterCreditsState extends State<AjouterCredits> {
+  late final Future<bool> client = estUnClient();
+  bool enCours = false, envoye = false;
+
+  Future<void> demander() async {
+    final messages = ScaffoldMessenger.of(context);
+    final combien = await showDialog<int>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: const Text('Combien de crédits ?'),
+        children: [
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 24),
+            child: Text(
+                'Le prix n’est pas encore fixé. L’équipe te le confirmera : '
+                'rien n’est facturé sans ton accord.'),
+          ),
+          for (final n in [10, 30, 60, 100])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(c, n),
+              child: Text('$n crédits', style: const TextStyle(fontSize: 18)),
+            ),
+        ],
+      ),
+    );
+    if (combien == null || !mounted) return;
+    setState(() => enCours = true);
+    var ok = false;
+    try {
+      final u = FirebaseAuth.instance.currentUser!;
+      final nom = (await base('users/${u.uid}/nom').get()).value;
+      ok = await sauverDemande(
+          serviceAchat, 'Je voudrais ajouter $combien crédits.', {
+        'nom': '${nom ?? u.email ?? 'Client'}',
+        'contact': 'Courriel : ${u.email ?? ''}',
+        'type': 'à distance',
+        'moyen': 'Courriel',
+        'solutions': '',
+      });
+    } catch (_) {}
+    messages.showSnackBar(SnackBar(
+        content: Text(ok
+            ? 'Demande envoyée. L’équipe va te contacter pour le prix.'
+            : 'La demande n’a pas été envoyée. Écris à $courriel.')));
+    if (mounted) {
+      setState(() {
+        enCours = false;
+        envoye = ok;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<bool>(
+        future: client,
+        builder: (context, snap) {
+          if (snap.data != true) return const SizedBox.shrink();
+          return FilledButton.icon(
+            icon: const Icon(Icons.add_card),
+            label: Text(envoye ? 'Demande envoyée ✔' : 'Ajouter des crédits'),
+            onPressed: enCours || envoye ? null : demander,
+          );
+        },
+      );
 }
