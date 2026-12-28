@@ -88,10 +88,20 @@ final adresses = <String, Widget Function()>{
   '/proposer-contenu': () => const ProposerContenu(),
   '/commandite': () => const ProposerCommandite(),
   '/connexion': () => const Compte(),
+  '/techniciens': () => const NosTechniciens(),
 };
+
+// Retrouve la page d’une adresse, y compris la fiche d’un technicien.
+Widget? pagePour(String? nom) {
+  final page = adresses[nom];
+  if (page != null) return page();
+  final m = RegExp(r'^/technicien/([A-Za-z0-9]{10,128})$').firstMatch(nom ?? '');
+  return m == null ? null : FicheTechnicien(m.group(1)!);
+}
 
 // Adresse d’une page, ou null si elle n’est pas partageable.
 String? adresseDe(Widget page) {
+  if (page is FicheTechnicien) return '/technicien/${page.uid}';
   for (final a in adresses.entries) {
     final autre = a.value();
     if (autre.runtimeType != page.runtimeType) continue;
@@ -133,10 +143,10 @@ class App extends StatelessWidget {
         // On passe toujours par l’accueil (et la page de bienvenue) d’abord.
         onGenerateInitialRoutes: (_) => [routePour('/', const Porte())],
         onGenerateRoute: (r) {
-          final page = adresses[r.name];
+          final page = pagePour(r.name);
           return page == null
               ? routePour('/', const Porte())
-              : routePour(r.name, page());
+              : routePour(r.name, page);
         },
       ));
 }
@@ -321,8 +331,7 @@ class Page extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                 children: [
                   ...enfants,
-                  if (adresses.containsKey(
-                          ModalRoute.of(context)?.settings.name) ||
+                  if (pagePour(ModalRoute.of(context)?.settings.name) != null ||
                       titre == 'RépareToi') ...[
                     const SizedBox(height: 16),
                     const BoutonPartager(),
@@ -350,7 +359,7 @@ class BoutonPartager extends StatelessWidget {
   Future<void> partager(BuildContext context) async {
     final nom = ModalRoute.of(context)?.settings.name;
     final base = Uri.base;
-    final lien = adresses.containsKey(nom)
+    final lien = pagePour(nom) != null
         ? '${base.origin}${base.path}#$nom'
         : '${base.origin}${base.path}';
     final messages = ScaffoldMessenger.of(context);
@@ -534,7 +543,7 @@ class Tuile extends StatelessWidget {
 
   static const ordre = [
     'J’ai un problème', 'Outils', 'Apprendre', 'Protéger vos données',
-    'Demander une solution', 'Demander de l’aide', //
+    'Demander une solution', 'Nos techniciens', 'Demander de l’aide', //
   ];
 
   Widget carte(BuildContext context) {
@@ -924,7 +933,9 @@ Future<void> ecrire(String sujet, String corps) => launchUrl(Uri.parse(
 
 class Formulaire extends StatefulWidget {
   final String service, description;
-  const Formulaire(this.service, {this.description = '', super.key});
+  final String? tech, techNom; // technicien demandé sur sa fiche
+  const Formulaire(this.service,
+      {this.description = '', this.tech, this.techNom, super.key});
   @override
   State<Formulaire> createState() => _FormulaireState();
 }
@@ -983,6 +994,8 @@ class _FormulaireState extends State<Formulaire> {
       'type': surPlace ? 'sur place' : 'à distance',
       'moyen': moyen,
       'solutions': (essais[widget.service] ?? <String>{}).join(', '),
+      if (widget.tech != null) 'techDemande': widget.tech!,
+      if (widget.tech != null) 'techDemandeNom': widget.techNom ?? '',
     });
     // 2. Une copie part par courriel avec Netlify.
     var parCourriel = false;
@@ -994,6 +1007,7 @@ class _FormulaireState extends State<Formulaire> {
         'telephone': telephone.text,
         'service': widget.service,
         'type': '${dansBase ? '$dernierTicket · ' : ''}'
+            '${widget.tech == null ? '' : 'technicien demandé : ${widget.techNom} · '}'
             '${surPlace ? 'sur place' : 'à distance'} · '
             'contact : $moyen ($coordonnee)',
         'description': texte.text,
@@ -1087,6 +1101,15 @@ class _FormulaireState extends State<Formulaire> {
               ),
             ]
           : [
+              if (widget.tech != null)
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.engineering),
+                    title: Text('Technicien demandé : ${widget.techNom}'),
+                    subtitle: const Text(
+                        'S’il n’est pas disponible, l’équipe te proposera une autre personne.'),
+                  ),
+                ),
               champ(nom, 'Ton nom'),
               const Text('Comment veux-tu qu’on te contacte ?'),
               Wrap(spacing: 8, runSpacing: 8, children: [
@@ -1918,6 +1941,7 @@ const texteConfidentialite = Text('POLITIQUE DE CONFIDENTIALITÉ\n\n'
             'Responsable des renseignements personnels : $responsable, $courriel.\n\n'
             'Ce que nous recueillons : ton nom, ton courriel ou téléphone, la description du problème et les solutions consultées, seulement quand tu envoies une demande.\n\n'
             'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
+            'Fiche de technicien : son prénom, sa photo, sa région, ses spécialités et sa présentation sont publics après approbation par l’admin. Son téléphone et son courriel ne sont pas affichés.\n\n'
             'Tests de vitesse : si tu es connecté, la date, les résultats, le type d’appareil et ton fournisseur internet sont ajoutés à ton compte et visibles par les techniciens. Ton adresse IP n’est pas enregistrée.\n\n'
             'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis, les propositions de contenu, les appareils et les specs d’ordinateur envoyées par l’outil, rendez-vous, rapports et factures, et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
@@ -2444,6 +2468,8 @@ class PanelAdmin extends StatelessWidget {
           Tuile('Ordinateurs des clients', Icons.computer,
               page: OrdisEquipe()),
           Tuile('Utilisateurs', Icons.people, page: Utilisateurs()),
+          Tuile('Fiches des techniciens', Icons.badge, page: FichesAdmin()),
+          Tuile('Ma fiche publique', Icons.account_box, page: MaFiche()),
           Tuile('Satisfaction', Icons.star, page: RetoursClients()),
           Tuile('Gérer le contenu', Icons.edit_note, page: GererContenu()),
           Tuile('Crédits', Icons.toll, page: GererCredits()),
@@ -2482,6 +2508,8 @@ class Utilisateurs extends StatelessWidget {
       await d.ref.update(v);
       if (v['actif'] == false || v['role'] == 'client') {
         await base('techs/${d.key}').remove();
+        await base('fichesTechs/${d.key}').remove();
+        await base('fichesEnAttente/${d.key}').remove();
       }
     } catch (e) {
       if (context.mounted) {
@@ -3073,7 +3101,9 @@ class _FicheTicketState extends State<FicheTicket> {
                             '${valeur(d, 'service')} · ${valeur(d, 'nom')}'),
                         subtitle: SelectableText(
                             '${valeur(d, 'date')} · ${valeur(d, 'type')}\n'
-                            '${valeur(d, 'contact')}\n\n${valeur(d, 'description')}'),
+                            '${valeur(d, 'contact')}\n'
+                            '${valeur(d, 'techDemandeNom').isEmpty ? '' : 'Technicien demandé : ${valeur(d, 'techDemandeNom')}\n'}'
+                            '\n${valeur(d, 'description')}'),
                         trailing: IconButton(
                             tooltip: 'Message au client',
                             icon: const Icon(Icons.chat),
@@ -6264,7 +6294,7 @@ class Donnees extends StatelessWidget {
 }
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
-const nouveautes = <String>{'Outils', 'Logiciels', 'Tickets', 'Facturation', 'Demander une solution'};
+const nouveautes = <String>{'Outils', 'Logiciels', 'Tickets', 'Facturation', 'Demander une solution', 'Nos techniciens', 'Ma fiche publique', 'Fiches des techniciens'};
 
 class Nouveau extends StatelessWidget {
   const Nouveau({super.key});
@@ -7304,6 +7334,8 @@ class AlerteSuivi extends StatelessWidget {
 }
 
 List<Widget> outilsTech(BuildContext context) => [
+                  option(context, Icons.badge, 'Ma fiche publique',
+                      const MaFiche()),
                   option(context, Icons.confirmation_number,
                       'Tickets et rapports', const Tickets()),
                   option(context, Icons.help_center, 'Questions à répondre',
@@ -8255,9 +8287,9 @@ class _PorteState extends State<Porte> {
     if (vue!) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final nom = pageDemandee;
-        final page = adresses[nom];
+        final page = pagePour(nom);
         pageDemandee = null;
-        if (mounted && page != null) aller(context, page());
+        if (mounted && page != null) aller(context, page);
       });
       return const Accueil();
     }
@@ -9117,6 +9149,9 @@ class TuilesAccueil extends StatelessWidget {
               const Tuile('Protéger vos données', Icons.shield),
               const Tuile('Demander une solution', Icons.help_center,
                   page: DemanderSolution()),
+              if (firebaseOk)
+                const Tuile('Nos techniciens', Icons.groups,
+                    page: NosTechniciens()),
               if (membre)
                 const Tuile('Demander de l’aide', Icons.support_agent),
             ]),
@@ -10085,13 +10120,15 @@ class _RetoursClientsState extends State<RetoursClients> {
               FilledButton(
                 onPressed: () => faire(() {
                   final cible = base('temoignages/$uid/${r.key}');
-                  return affiche
-                      ? cible.remove()
-                      : cible.set({
-                          'texte': temoignage,
-                          'nom': '${r.child('nom').value}',
-                          'date': r.child('date').value,
-                        });
+                  if (affiche) return cible.remove();
+                  return base('demandes/$uid/${r.key}/tech').get().then(
+                      (tech) => cible.set({
+                            'texte': temoignage,
+                            'nom': '${r.child('nom').value}',
+                            'date': r.child('date').value,
+                            'etoiles': r.child('etoiles').value,
+                            if (tech.value is String) 'tech': tech.value,
+                          }));
                 }),
                 child: Text(affiche
                     ? 'Retirer de l’accueil'
@@ -10158,4 +10195,432 @@ class Temoignages extends StatelessWidget {
       },
     );
   }
+}
+
+// ---------- Fiches publiques des techniciens ----------
+const specialites = [
+  'Réseau et Wi-Fi',
+  'Virus et sécurité',
+  'Imprimante',
+  'Ordinateur lent',
+  'Installation',
+  'Cellulaire et tablette',
+  'Formation',
+];
+
+List<String> specialitesDe(DataSnapshot d) =>
+    valeur(d, 'specialites').split(', ').where((x) => x.isNotEmpty).toList();
+
+Widget photoTech(DataSnapshot d, double taille) {
+  Widget vide() => CircleAvatar(
+      radius: taille / 2, child: Icon(Icons.engineering, size: taille / 2));
+  final photo = valeur(d, 'photo');
+  if (photo.isEmpty) return vide();
+  try {
+    return ClipOval(
+        child: Image.memory(base64Decode(photo),
+            width: taille,
+            height: taille,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            errorBuilder: (_, __, ___) => vide()));
+  } catch (_) {
+    return vide();
+  }
+}
+
+// Contenu d’une fiche, pour le public et pour l’approbation.
+Widget apercuFiche(DataSnapshot d) => Column(children: [
+      photoTech(d, 120),
+      const SizedBox(height: 12),
+      Text(valeur(d, 'prenom'),
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+      Text(valeur(d, 'region'), textAlign: TextAlign.center),
+      const SizedBox(height: 8),
+      Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          runSpacing: 8,
+          children: [for (final x in specialitesDe(d)) Chip(label: Text(x))]),
+      const SizedBox(height: 8),
+      Text(valeur(d, 'presentation'), textAlign: TextAlign.center),
+    ]);
+
+class NosTechniciens extends StatefulWidget {
+  const NosTechniciens({super.key});
+  @override
+  State<NosTechniciens> createState() => _NosTechniciensState();
+}
+
+class _NosTechniciensState extends State<NosTechniciens> {
+  String filtre = '';
+  late final flux = base('fichesTechs').onValue;
+
+  @override
+  Widget build(BuildContext context) => Page('Nos techniciens', [
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final x in specialites)
+            ChoiceChip(
+                label: Text(x),
+                selected: filtre == x,
+                onSelected: (oui) => setState(() => filtre = oui ? x : '')),
+        ]),
+        const SizedBox(height: 12),
+        StreamBuilder(
+          stream: flux,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Liste indisponible.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final liste = snap.data!.snapshot.children
+                .where((d) =>
+                    filtre.isEmpty || specialitesDe(d).contains(filtre))
+                .toList();
+            if (liste.isEmpty) {
+              return const Text('Aucun technicien à afficher pour le moment.');
+            }
+            return Column(children: [
+              for (final d in liste)
+                Card(
+                  child: ListTile(
+                    leading: photoTech(d, 48),
+                    title: Text(valeur(d, 'prenom')),
+                    subtitle: Text(
+                        '${valeur(d, 'region')}\n${valeur(d, 'specialites')}'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () =>
+                        aller(context, FicheTechnicien(d.key!)),
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]);
+}
+
+class FicheTechnicien extends StatefulWidget {
+  final String uid;
+  const FicheTechnicien(this.uid, {super.key});
+  @override
+  State<FicheTechnicien> createState() => _FicheTechnicienState();
+}
+
+class _FicheTechnicienState extends State<FicheTechnicien> {
+  late final flux = base('fichesTechs/${widget.uid}').onValue;
+  late final avis = base('temoignages').onValue;
+
+  @override
+  Widget build(BuildContext context) => Page('Technicien', [
+        StreamBuilder(
+          stream: flux,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Fiche indisponible.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final d = snap.data!.snapshot;
+            if (!d.exists) {
+              return const Text('Cette fiche n’est plus disponible.');
+            }
+            return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  apercuFiche(d),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    icon: const Icon(Icons.support_agent),
+                    label: const Text('Demander ce technicien'),
+                    onPressed: () => aller(
+                        context,
+                        Formulaire('Question générale',
+                            tech: widget.uid, techNom: valeur(d, 'prenom'))),
+                  ),
+                ]);
+          },
+        ),
+        StreamBuilder(
+          stream: avis,
+          builder: (context, snap) {
+            if (!snap.hasData) return const SizedBox.shrink();
+            final liste = [
+              for (final c in snap.data!.snapshot.children)
+                for (final t in c.children)
+                  if (t.child('tech').value == widget.uid) t
+            ];
+            if (liste.isEmpty) return const SizedBox.shrink();
+            return Column(children: [
+              const SizedBox(height: 16),
+              const Text('Avis de clients',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              for (final t in liste)
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.format_quote),
+                    title: Text(valeur(t, 'texte')),
+                    subtitle: Text(
+                        '${valeur(t, 'nom')}${t.child('etoiles').value is num ? ' · ${'★' * (t.child('etoiles').value as num).toInt().clamp(0, 5)}' : ''}'),
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]);
+}
+
+// Le technicien remplit sa fiche ; elle attend l’approbation de l’admin.
+class MaFiche extends StatefulWidget {
+  const MaFiche({super.key});
+  @override
+  State<MaFiche> createState() => _MaFicheState();
+}
+
+class _MaFicheState extends State<MaFiche> {
+  final prenom = TextEditingController();
+  final region = TextEditingController();
+  final presentation = TextEditingController();
+  final choix = <String>{};
+  final String uid = monUid() ?? '';
+  String photo = '', message = '';
+  bool pret = false, enAttente = false, visible = false, enCours = false;
+
+  @override
+  void initState() {
+    super.initState();
+    charger();
+  }
+
+  @override
+  void dispose() {
+    for (final c in [prenom, region, presentation]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> charger() async {
+    try {
+      final attente = await base('fichesEnAttente/$uid').get();
+      final publique = await base('fichesTechs/$uid').get();
+      final d = attente.exists ? attente : publique;
+      prenom.text = valeur(d, 'prenom');
+      region.text = valeur(d, 'region');
+      presentation.text = valeur(d, 'presentation');
+      photo = valeur(d, 'photo');
+      choix.addAll(specialitesDe(d));
+      enAttente = attente.exists;
+      visible = publique.exists;
+    } catch (_) {
+      message = 'La fiche n’a pas pu être lue.';
+    }
+    if (mounted) setState(() => pret = true);
+  }
+
+  Future<void> choisirPhoto() async {
+    try {
+      final f = await ImagePicker().pickImage(
+          source: ImageSource.gallery,
+          maxWidth: 300,
+          maxHeight: 300,
+          imageQuality: 80);
+      if (f == null) return;
+      final octets = await f.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        if (octets.length > 200000) {
+          message = 'Photo trop lourde. Choisis une image plus petite.';
+        } else {
+          photo = base64Encode(octets);
+          message = '';
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => message = 'La photo n’a pas été lue.');
+    }
+  }
+
+  Future<void> envoyer() async {
+    if (prenom.text.trim().isEmpty ||
+        region.text.trim().isEmpty ||
+        presentation.text.trim().isEmpty ||
+        choix.isEmpty) {
+      setState(() => message =
+          'Remplis le prénom, la région, la présentation et choisis au moins une spécialité.');
+      return;
+    }
+    setState(() => enCours = true);
+    try {
+      await base('fichesEnAttente/$uid').set({
+        'prenom': prenom.text.trim(),
+        'region': region.text.trim(),
+        'presentation': presentation.text.trim(),
+        'specialites': specialites.where(choix.contains).join(', '),
+        'photo': photo,
+        'date': ServerValue.timestamp,
+      });
+      enAttente = true;
+      message = 'Fiche envoyée. Elle sera visible après l’approbation de l’admin.';
+    } catch (_) {
+      message = 'La fiche n’a pas été envoyée. Réessaie.';
+    }
+    if (mounted) setState(() => enCours = false);
+  }
+
+  Future<void> retirer() async {
+    setState(() => enCours = true);
+    try {
+      await base('fichesEnAttente/$uid').remove();
+      await base('fichesTechs/$uid').remove();
+      enAttente = false;
+      visible = false;
+      message = 'Ta fiche a été retirée.';
+    } catch (_) {
+      message = 'La fiche n’a pas pu être retirée.';
+    }
+    if (mounted) setState(() => enCours = false);
+  }
+
+  Widget champ(TextEditingController c, String titre, int max,
+          [int lignes = 1]) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: TextField(
+          controller: c,
+          maxLength: max,
+          maxLines: lignes,
+          decoration: InputDecoration(
+              labelText: titre, border: const OutlineInputBorder()),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Page('Ma fiche publique', [
+        if (!pret)
+          const LinearProgressIndicator()
+        else ...[
+          Text(enAttente
+              ? 'En attente d’approbation.${visible ? ' L’ancienne version reste visible.' : ''}'
+              : visible
+                  ? 'Ta fiche est visible par le public.'
+                  : 'Ta fiche n’est pas encore visible.'),
+          const SizedBox(height: 12),
+          TextButton.icon(
+              icon: const Icon(Icons.photo_camera),
+              label: Text(photo.isEmpty ? 'Ajouter ma photo' : 'Changer ma photo'),
+              onPressed: choisirPhoto),
+          if (photo.isNotEmpty)
+            Center(
+                child: ClipOval(
+                    child: Image.memory(base64Decode(photo),
+                        width: 120, height: 120, fit: BoxFit.cover))),
+          const SizedBox(height: 12),
+          champ(prenom, 'Prénom', 40),
+          champ(region, 'Région desservie', 80),
+          champ(presentation, 'Présentation (aucun téléphone ni courriel)', 800, 4),
+          const Text('Mes spécialités'),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final x in specialites)
+              FilterChip(
+                  label: Text(x),
+                  selected: choix.contains(x),
+                  onSelected: (oui) => setState(
+                      () => oui ? choix.add(x) : choix.remove(x))),
+          ]),
+          const SizedBox(height: 12),
+          if (message.isNotEmpty) Text(message),
+          FilledButton(
+              onPressed: enCours ? null : envoyer,
+              child: const Text('Envoyer pour approbation')),
+          if (visible)
+            TextButton(
+                onPressed: () => aller(context, FicheTechnicien(uid)),
+                child: const Text('Voir ma fiche publique')),
+          if (visible || enAttente)
+            TextButton(
+                onPressed: enCours ? null : retirer,
+                child: const Text('Retirer ma fiche')),
+        ],
+      ]);
+}
+
+class FichesAdmin extends StatefulWidget {
+  const FichesAdmin({super.key});
+  @override
+  State<FichesAdmin> createState() => _FichesAdminState();
+}
+
+class _FichesAdminState extends State<FichesAdmin> {
+  late final attente = base('fichesEnAttente').onValue;
+  late final publiques = base('fichesTechs').onValue;
+
+  Future<void> faire(Future<void> Function() action) async {
+    final messages = ScaffoldMessenger.of(context);
+    try {
+      await action();
+    } catch (_) {
+      messages.showSnackBar(
+          const SnackBar(content: Text('Action impossible. Réessaie.')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Fiches des techniciens', [
+        const Text('À approuver',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        StreamBuilder(
+          stream: attente,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Accès refusé.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final liste = snap.data!.snapshot.children.toList();
+            if (liste.isEmpty) return const Text('Aucune fiche en attente.');
+            return Column(children: [
+              for (final d in liste)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(children: [
+                      apercuFiche(d),
+                      Wrap(spacing: 8, children: [
+                        FilledButton(
+                            onPressed: () => faire(() => FirebaseDatabase
+                                    .instance
+                                    .ref()
+                                    .update({
+                                  'fichesTechs/${d.key}': d.value,
+                                  'fichesEnAttente/${d.key}': null,
+                                })),
+                            child: const Text('Approuver')),
+                        TextButton(
+                            onPressed: () => faire(() => d.ref.remove()),
+                            child: const Text('Refuser')),
+                      ]),
+                    ]),
+                  ),
+                ),
+            ]);
+          },
+        ),
+        const SizedBox(height: 16),
+        const Text('Visibles par le public',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        StreamBuilder(
+          stream: publiques,
+          builder: (context, snap) {
+            final liste = snap.data?.snapshot.children.toList() ?? [];
+            if (liste.isEmpty) return const Text('Aucune fiche visible.');
+            return Column(children: [
+              for (final d in liste)
+                Card(
+                  child: ListTile(
+                    leading: photoTech(d, 48),
+                    title: Text(valeur(d, 'prenom')),
+                    subtitle: Text(valeur(d, 'region')),
+                    onTap: () => aller(context, FicheTechnicien(d.key!)),
+                    trailing: TextButton(
+                        onPressed: () => faire(() => d.ref.remove()),
+                        child: const Text('Retirer')),
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]);
 }
