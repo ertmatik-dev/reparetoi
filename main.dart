@@ -660,6 +660,7 @@ class _FormulaireState extends State<Formulaire> {
   final telephone = TextEditingController();
   late final texte = TextEditingController(text: widget.description);
   bool surPlace = false, accord = false, enCours = false, envoye = false;
+  String numeroEnvoye = '';
   String erreur = '';
   String moyen = 'Courriel';
   final facebook = TextEditingController();
@@ -717,7 +718,8 @@ class _FormulaireState extends State<Formulaire> {
         'email': email.text,
         'telephone': telephone.text,
         'service': widget.service,
-        'type': '${surPlace ? 'sur place' : 'à distance'} · '
+        'type': '${dansBase ? '$dernierTicket · ' : ''}'
+            '${surPlace ? 'sur place' : 'à distance'} · '
             'contact : $moyen ($coordonnee)',
         'description': texte.text,
         'solutions': (essais[widget.service] ?? <String>{}).join(', '),
@@ -746,6 +748,7 @@ class _FormulaireState extends State<Formulaire> {
     if (!mounted) return;
     setState(() {
       enCours = false;
+      numeroEnvoye = dansBase ? dernierTicket : '';
       envoye = dansBase || parCourriel;
       if (!envoye) {
         erreur = 'La demande n’a pas été envoyée. Réessaie ou écris à $courriel.';
@@ -774,6 +777,16 @@ class _FormulaireState extends State<Formulaire> {
               const Text(
                   'Ta demande est envoyée à l’équipe RépareToi. Nous te contacterons pour fixer un rendez-vous.',
                   textAlign: TextAlign.center),
+              if (numeroEnvoye.isNotEmpty)
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.confirmation_number),
+                    title: SelectableText('Ticket $numeroEnvoye'),
+                    subtitle: const Text(
+                        'Garde ce numéro. Suis-le dans « Statut de ma demande ». '
+                        'Si ton courriel est validé, une confirmation peut t’être envoyée.'),
+                  ),
+                ),
               if (moyen == 'Chat' &&
                   firebaseOk &&
                   FirebaseAuth.instance.currentUser != null)
@@ -1974,6 +1987,8 @@ class PanelAdmin extends StatelessWidget {
         grille(const [
           Tuile('Tickets', Icons.confirmation_number, page: Tickets()),
           Tuile('Facturation', Icons.request_quote, page: Facturation()),
+          Tuile('Courriel aux clients', Icons.forward_to_inbox,
+              page: CourrielClients()),
           Tuile('Messagerie', Icons.chat, page: Conversations()),
           Tuile('Rendez-vous des clients', Icons.event,
               page: RendezVousEquipe()),
@@ -2245,6 +2260,9 @@ String? monUid() {
   return u == null || u.isAnonymous ? null : u.uid;
 }
 
+// Numéro du ticket de la dernière demande envoyée.
+String dernierTicket = '';
+
 Future<bool> sauverDemande(String service, String description,
     Map<String, String> infos) async {
   if (!firebaseOk) return false;
@@ -2254,8 +2272,8 @@ Future<bool> sauverDemande(String service, String description,
     final uid = auth.currentUser?.uid ??
         (await auth.signInAnonymously()).user!.uid;
     final d = DateTime.now();
-    await base('demandes/$uid')
-        .push()
+    final ticket = base('demandes/$uid').push();
+    await ticket
         .set({
           'service': service,
           'description': description,
@@ -2264,6 +2282,9 @@ Future<bool> sauverDemande(String service, String description,
           ...infos,
         })
         .timeout(const Duration(seconds: 15));
+    dernierTicket = numeroTicket(ticket.key!);
+    // Sans attendre : la demande est déjà enregistrée.
+    envoyerConfirmation(ticket.key!);
     return true;
   } catch (e) {
     debugPrint('Demande : $e');
@@ -2275,6 +2296,11 @@ class Statut extends StatelessWidget {
   const Statut({super.key});
   @override
   Widget build(BuildContext context) => Page('Statut de ma demande', [
+        if (monUid() != null)
+          FilledButton.icon(
+              icon: const Icon(Icons.chat),
+              label: const Text('Parler avec un technicien'),
+              onPressed: () => aller(context, Clavardage(monUid()!))),
         StreamBuilder(
           stream: base('demandes/${monUid()}').onValue,
           builder: (context, snap) {
@@ -2289,7 +2315,7 @@ class Statut extends StatelessWidget {
                 Card(
                   child: ListTile(
                     title: Text(
-                        '${d.child('service').value} : ${d.child('statut').value}'),
+                        '${numeroTicket(d.key!)} · ${d.child('service').value} : ${d.child('statut').value}'),
                     subtitle: Text(
                         '${d.child('date').value}\n${d.child('description').value}'),
                   ),
@@ -3079,6 +3105,88 @@ class _EditeurFactureState extends State<EditeurFacture> {
       ]);
 }
 
+// Courriel de confirmation au client, par Google Apps Script.
+// L’adresse du script est entrée par l’admin (« Courriel aux clients »).
+const debutScript = 'https://script.google.com/macros/s/';
+
+Future<void> envoyerConfirmation(String cle) async {
+  try {
+    final u = FirebaseAuth.instance.currentUser;
+    if (u == null || u.isAnonymous || !u.emailVerified) return;
+    final url = '${(await base('contenu/courrielUrl').get()).value ?? ''}';
+    if (!url.startsWith(debutScript)) return;
+    // Texte simple : le navigateur n’exige pas d’autorisation préalable.
+    await http
+        .post(Uri.parse(url),
+            body: jsonEncode({'cle': cle, 'jeton': await u.getIdToken()}))
+        .timeout(const Duration(seconds: 30));
+  } catch (e) {
+    debugPrint('Confirmation : $e');
+  }
+}
+
+class CourrielClients extends StatefulWidget {
+  const CourrielClients({super.key});
+  @override
+  State<CourrielClients> createState() => _CourrielClientsState();
+}
+
+class _CourrielClientsState extends State<CourrielClients> {
+  final url = TextEditingController();
+  String message = '';
+
+  @override
+  void initState() {
+    super.initState();
+    lire();
+  }
+
+  Future<void> lire() async {
+    try {
+      final r = await base('contenu/courrielUrl').get();
+      url.text = '${r.value ?? ''}';
+    } catch (e) {
+      if (mounted) setState(() => message = 'Adresse non lue : $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    url.dispose();
+    super.dispose();
+  }
+
+  Future<void> enregistrer() async {
+    final v = url.text.trim();
+    if (v.isNotEmpty &&
+        (!v.startsWith(debutScript) || !v.endsWith('/exec'))) {
+      setState(() => message =
+          'L’adresse doit commencer par $debutScript et finir par /exec.');
+      return;
+    }
+    await tenter(context, () async {
+      await base('contenu/courrielUrl').set(v.isEmpty ? null : v);
+      if (mounted) setState(() => message = 'Enregistré ✔');
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Courriel aux clients', [
+        const Text(
+            'Colle ici l’adresse de l’application Web Google Apps Script. '
+            'Laisse vide pour arrêter les courriels.',
+            textAlign: TextAlign.center),
+        TextField(
+            controller: url,
+            decoration:
+                const InputDecoration(labelText: 'Adresse du script (/exec)')),
+        const SizedBox(height: 8),
+        if (message.isNotEmpty) Text(message, textAlign: TextAlign.center),
+        FilledButton(
+            onPressed: enregistrer, child: const Text('Enregistrer')),
+      ]);
+}
+
 class Devenir extends StatefulWidget {
   const Devenir({super.key});
   @override
@@ -3217,42 +3325,6 @@ class ListeTech extends StatelessWidget {
     };
   }
 
-  Future<void> terminer(BuildContext context, DataSnapshot d) async {
-    final solution = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Qu’est-ce qui a corrigé le problème ?'),
-        content: TextField(
-            controller: solution,
-            maxLines: 4,
-            decoration: const InputDecoration(
-                hintText: 'Sans nom ni mot de passe')),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: const Text('Annuler')),
-          FilledButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: const Text('Terminer')),
-        ],
-      ),
-    );
-    if (ok == true) {
-      await d.ref
-          .update({
-        'statut': 'Terminée',
-        'solution': solution.text.trim(),
-        'dateFin': ServerValue.timestamp,
-        ...await signature(),
-      });
-      await sauvegarderRapport(d.ref.parent!.key!, d.key!);
-      if (d.child('service').value != serviceAchat && context.mounted) {
-        await proposerBonus(context, d.ref.parent!.key!);
-      }
-    }
-  }
-
   String lire(DataSnapshot d, String cle) => '${d.child(cle).value ?? ''}';
 
   @override
@@ -3281,9 +3353,11 @@ class ListeTech extends StatelessWidget {
               for (final d in liste)
                 Card(
                   child: ListTile(
+                    onTap: () => aller(context,
+                        FicheTicket(d.ref.parent!.key!, d.key!)),
                     title: Text(mode == 'corriges'
-                        ? lire(d, 'service')
-                        : '${lire(d, 'service')} : ${lire(d, 'statut')}'),
+                        ? '${numeroTicket(d.key!)} · ${lire(d, 'service')}'
+                        : '${numeroTicket(d.key!)} · ${lire(d, 'service')} : ${lire(d, 'statut')}'),
                     subtitle: Text(mode == 'corriges'
                         ? 'Problème : ${lire(d, 'description')}\nSolution : ${lire(d, 'solution')}\n${corrigePar(d)}'
                         : '${lire(d, 'date')} · ${lire(d, 'type')}\n${lire(d, 'nom')} · ${lire(d, 'contact')}\n${lire(d, 'description')}'
@@ -3296,21 +3370,7 @@ class ListeTech extends StatelessWidget {
                             onPressed: () => aller(context,
                                 DossierClient(d.ref.parent!.key!)),
                           ),
-                    trailing: mode == 'cours' || mode == 'distance'
-                        ? PopupMenuButton<String>(
-                            onSelected: (v) => v == 'Terminée'
-                                ? terminer(context, d)
-                                : signature().then((moi) => d.ref.update({
-                                      'statut': v,
-                                      'dateEnCours': ServerValue.timestamp,
-                                      ...moi,
-                                    })),
-                            itemBuilder: (_) => [
-                              for (final v in ['En cours', 'Terminée'])
-                                PopupMenuItem(value: v, child: Text(v)),
-                            ],
-                          )
-                        : null,
+                    trailing: const Icon(Icons.chevron_right),
                   ),
                 ),
             ]);
@@ -4005,9 +4065,7 @@ class AlerteDemandes extends StatelessWidget {
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => aller(
                           context,
-                          estTech
-                              ? const ListeTech('cours')
-                              : const Tickets()),
+                          const Tickets()),
                     ),
                   );
                 },
@@ -4446,7 +4504,7 @@ class _MonDossierState extends State<MonDossier> {
       child: ExpansionTile(
         leading: Icon(fini ? Icons.task_alt : Icons.pending_actions,
             color: fini ? Colors.green : Colors.orange),
-        title: Text(lire('service')),
+        title: Text('${numeroTicket(d.key!)} · ${lire('service')}'),
         subtitle: Text('${fini ? 'Corrigé' : statut} · ${lire('date')}'),
         childrenPadding: const EdgeInsets.all(12),
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
@@ -6234,12 +6292,8 @@ List<Widget> outilsTech(BuildContext context) => [
                       'Tickets et rapports', const Tickets()),
                   option(context, Icons.chat, 'Messagerie',
                       const Conversations()),
-                  option(context, Icons.pending_actions, 'Demandes en cours',
-                      const ListeTech('cours')),
                   option(context, Icons.screen_share, 'Soutien à distance',
                       const ListeTech('distance')),
-                  option(context, Icons.task_alt, 'Demandes faites',
-                      const ListeTech('faites')),
                   option(context, Icons.build_circle,
                       'Liste des problèmes corrigés',
                       const ListeTech('corriges')),
