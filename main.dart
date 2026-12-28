@@ -193,6 +193,7 @@ class Accueil extends StatelessWidget {
           Tuile('Demander de l’aide', Icons.support_agent),
           Tuile('Protéger vos données', Icons.shield),
         ]),
+        const AppuyerRepareToi(),
         const Commanditaires(),
       ]);
 }
@@ -6250,6 +6251,7 @@ class _CarteCreditsState extends State<CarteCredits> {
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   for (final t in tarifsCredits.entries)
                     Text('• ${t.key} : ${t.value} crédits'),
+                  const Text('Temps supplémentaire : selon le technicien.'),
                   const SizedBox(height: 8),
                   OutlinedButton(
                     onPressed: solde <= 0
@@ -6259,8 +6261,9 @@ class _CarteCreditsState extends State<CarteCredits> {
                     child: const Text('Demander un technicien'),
                   ),
                   const Text(
-                      'Les crédits n’ont aucune valeur en argent et ne sont pas transférables. '
-                      'Selon les techniciens disponibles.',
+                      'Les crédits n’expirent pas et ne sont pas transférables. '
+                      'Aide selon les techniciens disponibles. Question sur un achat '
+                      'ou un remboursement : $courriel.',
                       style: TextStyle(fontSize: 12)),
                   ...historiqueCredits(c),
                 ]),
@@ -6537,6 +6540,8 @@ class _SoldeCreditsState extends State<SoldeCredits> {
 }
 
 const serviceAchat = 'Achat de crédits';
+// Forfaits en vente : crédits -> prix en dollars.
+const forfaitsCredits = <int, int>{10: 5, 30: 15, 60: 50};
 
 Future<bool> estUnClient() async {
   final uid = monUid();
@@ -6570,13 +6575,14 @@ class _AjouterCreditsState extends State<AjouterCredits> {
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 24),
             child: Text(
-                'Le prix n’est pas encore fixé. L’équipe te le confirmera : '
-                'rien n’est facturé sans ton accord.'),
+                'Prix plus taxes, s’il y a lieu. L’équipe t’envoie les '
+                'instructions de paiement et ajoute les crédits dès réception.'),
           ),
-          for (final n in [10, 30, 60, 100])
+          for (final f in forfaitsCredits.entries)
             SimpleDialogOption(
-              onPressed: () => Navigator.pop(c, n),
-              child: Text('$n crédits', style: const TextStyle(fontSize: 18)),
+              onPressed: () => Navigator.pop(c, f.key),
+              child: Text('${f.key} crédits : ${f.value} \$',
+                  style: const TextStyle(fontSize: 18)),
             ),
         ],
       ),
@@ -6588,7 +6594,7 @@ class _AjouterCreditsState extends State<AjouterCredits> {
       final u = FirebaseAuth.instance.currentUser!;
       final nom = (await base('users/${u.uid}/nom').get()).value;
       ok = await sauverDemande(
-          serviceAchat, 'Je voudrais ajouter $combien crédits.', {
+          serviceAchat, 'Je voudrais acheter $combien crédits (${forfaitsCredits[combien]} \$).', {
         'nom': '${nom ?? u.email ?? 'Client'}',
         'contact': 'Courriel : ${u.email ?? ''}',
         'type': 'à distance',
@@ -6598,7 +6604,7 @@ class _AjouterCreditsState extends State<AjouterCredits> {
     } catch (_) {}
     messages.showSnackBar(SnackBar(
         content: Text(ok
-            ? 'Demande envoyée. L’équipe va te contacter pour le prix.'
+            ? 'Demande envoyée. L’équipe va te contacter pour le paiement.'
             : 'La demande n’a pas été envoyée. Écris à $courriel.')));
     if (mounted) {
       setState(() {
@@ -6724,4 +6730,36 @@ class PastilleCredits extends StatelessWidget {
       },
     );
   }
+}
+
+// Don volontaire pour soutenir les guides gratuits.
+class AppuyerRepareToi extends StatelessWidget {
+  const AppuyerRepareToi({super.key});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(52)),
+          icon: const Icon(Icons.favorite, color: Colors.pinkAccent),
+          label: const Text('Appuyer les guides gratuits'),
+          onPressed: () => showDialog(
+            context: context,
+            builder: (c) => AlertDialog(
+              title: const Text('Appuyer RépareToi'),
+              content: const SelectableText(
+                  'Ton don sert à créer et à mettre à jour les guides '
+                  'gratuits de RépareToi. C’est volontaire et aucun reçu '
+                  'd’impôt n’est remis.\n\n'
+                  'Écris-nous à $courriel pour savoir comment donner.'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(c),
+                    child: const Text('Fermer')),
+              ],
+            ),
+          ),
+        ),
+      );
 }
