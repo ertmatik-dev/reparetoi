@@ -313,7 +313,7 @@ class Page extends StatelessWidget {
                               fontSize: 30, fontWeight: FontWeight.w800)),
                       const SizedBox(height: 16),
                     ],
-                    ...enfants,
+                    ...enTuiles(enfants),
                     if (accueil ||
                         pagePour(ModalRoute.of(context)?.settings.name) !=
                             null) ...[
@@ -389,7 +389,7 @@ class Page extends StatelessWidget {
             child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                 children: [
-                  ...enfants,
+                  ...enTuiles(enfants),
                   if (pagePour(ModalRoute.of(context)?.settings.name) != null ||
                       titre == 'RépareToi') ...[
                     const SizedBox(height: 16),
@@ -592,7 +592,8 @@ class Tuile extends StatelessWidget {
   final String nom;
   final IconData icone;
   final Widget? page;
-  const Tuile(this.nom, this.icone, {super.key, this.page});
+  final int? rang; // pour varier les couleurs dans un menu
+  const Tuile(this.nom, this.icone, {super.key, this.page, this.rang});
 
   @override
   Widget build(BuildContext context) =>
@@ -610,9 +611,8 @@ class Tuile extends StatelessWidget {
   Widget carte(BuildContext context) {
     Theme.of(context); // se redessine quand le style change
     final couleurs = styleActuel().tuiles;
-    final rang = ordre.indexOf(nom);
-    final (fond, encre) =
-        couleurs[(rang < 0 ? nom.length : rang) % couleurs.length];
+    final i = rang ?? ordre.indexOf(nom);
+    final (fond, encre) = couleurs[(i < 0 ? nom.length : i) % couleurs.length];
     return Material(
         color: fond,
         borderRadius: BorderRadius.circular(22),
@@ -918,14 +918,8 @@ class Solutions extends StatelessWidget {
           option(context, Icons.router, 'Mon routeur limite-t-il ma vitesse ?',
               const Routeur()),
         if (service == 'Imprimante')
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.format_color_fill),
-              title: const Text('Trouver ma cartouche'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => aller(context, const Cartouche()),
-            ),
-          ),
+          option(context, Icons.format_color_fill, 'Trouver ma cartouche',
+              const Cartouche()),
         for (final x in fiches(service))
           Card(
             child: ExpansionTile(
@@ -2475,28 +2469,28 @@ class _CompteState extends State<Compte> {
                 ] else
                   const Text('Courriel validé ✔'),
                 if (!actif) const Text('Ce compte est désactivé.'),
-                if (actif && !roleTech && !estAdmin) ...[
-                  option(context, Icons.account_circle,
-                      'Mon compte et mes demandes', const MonDossier()),
-                  option(context, Icons.engineering, 'Devenir technicien',
-                      const Devenir()),
-                  option(context, Icons.share,
-                      'Recommander l’application à un ami', const Partager()),
-                ],
                 if (roleTech && !estTech)
                   const Text(
                       'Valide ton courriel pour accéder aux outils de technicien.'),
-                if (estTech) ...outilsTech(context),
-                if (estTech || estAdmin)
-                  FilledButton.tonal(
-                    onPressed: () => aller(context, const EspaceTech()),
-                    child: const Text('Ma disponibilité'),
-                  ),
-                if (estAdmin)
-                  FilledButton(
-                    onPressed: () => aller(context, const PanelAdmin()),
-                    child: const Text('Panneau admin'),
-                  ),
+                const SizedBox(height: 12),
+                grille([
+                  if (actif && !roleTech && !estAdmin) ...const [
+                    Tuile('Mon dossier et mes demandes', Icons.account_circle,
+                        page: MonDossier()),
+                    Tuile('Devenir technicien', Icons.engineering,
+                        page: Devenir()),
+                    Tuile('Recommander à un ami', Icons.share,
+                        page: Partager()),
+                  ],
+                  if (estAdmin)
+                    const Tuile('Panneau admin', Icons.admin_panel_settings,
+                        page: PanelAdmin()),
+                  if (estTech) ...outilsTech,
+                  if (estTech || estAdmin)
+                    const Tuile('Ma disponibilité', Icons.toggle_on,
+                        page: EspaceTech()),
+                ]),
+                const SizedBox(height: 16),
                 TextButton(
                   onPressed: () async {
                     await deconnecter();
@@ -2530,7 +2524,7 @@ class PanelAdmin extends StatelessWidget {
               page: OrdisEquipe()),
           Tuile('Utilisateurs', Icons.people, page: Utilisateurs()),
           Tuile('Fiches des techniciens', Icons.badge, page: FichesAdmin()),
-          Tuile('Ma fiche publique', Icons.account_box, page: MaFiche()),
+          Tuile('Ma fiche et mes compétences', Icons.account_box, page: MaFiche()),
           Tuile('Satisfaction', Icons.star, page: RetoursClients()),
           Tuile('Gérer le contenu', Icons.edit_note, page: GererContenu()),
           Tuile('Crédits', Icons.toll, page: GererCredits()),
@@ -2782,17 +2776,55 @@ class _FicheState extends State<Fiche> {
       );
 }
 
-Widget option(BuildContext c, IconData i, String titre, Widget page) => Card(
-      child: ListTile(
-        leading: Icon(i),
-        title: Text(titre),
-        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (nouveautes.contains(titre)) const Nouveau(),
-          const Icon(Icons.chevron_right),
-        ]),
-        onTap: () => aller(c, page),
-      ),
-    );
+Widget option(BuildContext c, IconData i, String titre, Widget page) =>
+    Option(i, titre, page);
+
+// Un choix de menu. Dans une page, les choix qui se suivent sont affichés
+// en tuiles ; ailleurs (résultats de recherche), en liste.
+class Option extends StatelessWidget {
+  final IconData icone;
+  final String titre;
+  final Widget page;
+  const Option(this.icone, this.titre, this.page, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Card(
+        child: ListTile(
+          leading: Icon(icone),
+          title: Text(titre),
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (nouveautes.contains(titre)) const Nouveau(),
+            const Icon(Icons.chevron_right),
+          ]),
+          onTap: () => aller(context, page),
+        ),
+      );
+}
+
+// Regroupe les choix de menu qui se suivent dans une grille de tuiles.
+List<Widget> enTuiles(List<Widget> enfants) {
+  final resultat = <Widget>[];
+  var groupe = <Widget>[];
+  var rang = 0;
+  void fermer() {
+    if (groupe.isEmpty) return;
+    resultat.add(Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: grille(groupe)));
+    groupe = [];
+  }
+
+  for (final e in enfants) {
+    if (e is Option) {
+      groupe.add(Tuile(e.titre, e.icone, page: e.page, rang: rang++));
+    } else {
+      fermer();
+      resultat.add(e);
+    }
+  }
+  fermer();
+  return resultat;
+}
 
 String? monUid() {
   if (!firebaseOk) return null;
@@ -4724,25 +4756,17 @@ class Contact extends StatelessWidget {
       () => Page('Demander de l’aide', [
         option(context, Icons.edit_note, 'Remplir une demande',
             Formulaire(service)),
+        if (firebaseOk && FirebaseAuth.instance.currentUser != null)
+          option(context, Icons.chat, 'Clavarder avec un technicien',
+              Clavardage(FirebaseAuth.instance.currentUser!.uid)),
         if (firebaseOk)
           StreamBuilder(
             stream: base('techs').onValue,
-            builder: (context, snap) {
-              final dispo =
-                  snap.data?.snapshot.children.isNotEmpty ?? false;
-              final uid = FirebaseAuth.instance.currentUser?.uid;
-              return Card(
-                child: ListTile(
-                  enabled: uid != null,
-                  leading: const Icon(Icons.chat),
-                  title: const Text('Clavarder avec un technicien'),
-                  subtitle: Text(dispo
-                      ? 'Un technicien est en ligne'
-                      : 'Laisse un message, réponse plus tard'),
-                  onTap: () => aller(context, Clavardage(uid!)),
-                ),
-              );
-            },
+            builder: (context, snap) => Text(
+                (snap.data?.snapshot.children.isNotEmpty ?? false)
+                    ? '🟢 Un technicien est en ligne'
+                    : 'Clavardage : laisse un message, réponse plus tard',
+                textAlign: TextAlign.center),
           ),
         Card(
           child: ListTile(
@@ -5501,19 +5525,19 @@ class _MonDossierState extends State<MonDossier> {
 
   @override
   Widget build(BuildContext context) => Page('Mon compte', [
-        option(context, Icons.devices, 'Mes appareils', Appareils(uid)),
-        option(context, Icons.computer, 'C’est quoi mon ordi ?',
-            const MonOrdi()),
-        option(context, Icons.event, 'Mes rendez-vous', const RendezVous()),
-        option(context, Icons.network_check, 'Mes tests de vitesse',
-            TestsVitesse(uid)),
-        option(context, Icons.build_circle, 'Rappels d’entretien',
-            const Rappels()),
-        option(context, Icons.payments, 'Mes factures', MesFactures(uid)),
-        option(context, Icons.receipt_long, 'Mes rapports et soumissions',
-            Documents(uid)),
-        option(context, Icons.health_and_safety, 'Bilan de santé',
-            const Bilan()),
+        grille([
+          Tuile('Mes appareils', Icons.devices, page: Appareils(uid)),
+          const Tuile('C’est quoi mon ordi ?', Icons.computer, page: MonOrdi()),
+          const Tuile('Mes rendez-vous', Icons.event, page: RendezVous()),
+          Tuile('Mes tests de vitesse', Icons.network_check,
+              page: TestsVitesse(uid)),
+          const Tuile('Rappels d’entretien', Icons.build_circle,
+              page: Rappels()),
+          Tuile('Mes factures', Icons.payments, page: MesFactures(uid)),
+          Tuile('Rapports et soumissions', Icons.receipt_long,
+              page: Documents(uid)),
+          const Tuile('Bilan de santé', Icons.health_and_safety, page: Bilan()),
+        ]),
         const Divider(height: 32),
         TextField(
             controller: nom,
@@ -6355,7 +6379,7 @@ class Donnees extends StatelessWidget {
 }
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
-const nouveautes = <String>{'Outils', 'Logiciels', 'Tickets', 'Facturation', 'Demander une solution', 'Nos techniciens', 'Ma fiche publique', 'Fiches des techniciens'};
+const nouveautes = <String>{'Outils', 'Logiciels', 'Tickets', 'Facturation', 'Demander une solution', 'Nos techniciens', 'Ma fiche et mes compétences', 'Fiches des techniciens'};
 
 class Nouveau extends StatelessWidget {
   const Nouveau({super.key});
@@ -7394,42 +7418,29 @@ class AlerteSuivi extends StatelessWidget {
   }
 }
 
-List<Widget> outilsTech(BuildContext context) => [
-                  option(context, Icons.badge, 'Ma fiche publique',
-                      const MaFiche()),
-                  option(context, Icons.confirmation_number,
-                      'Tickets et rapports', const Tickets()),
-                  option(context, Icons.help_center, 'Questions à répondre',
-                      const QuestionsEquipe()),
-                  option(context, Icons.chat, 'Messagerie',
-                      const Conversations()),
-                  option(context, Icons.screen_share, 'Soutien à distance',
-                      const ListeTech('distance')),
-                  option(context, Icons.build_circle,
-                      'Liste des problèmes corrigés',
-                      const ListeTech('corriges')),
-                  option(context, Icons.event, 'Rendez-vous des clients',
-                      const RendezVousEquipe()),
-                  option(context, Icons.computer, 'Ordinateurs des clients',
-                      const OrdisEquipe()),
-                  option(context, Icons.post_add, 'Ajouter dans Apprendre',
-                      const Conseils()),
-    ];
+const outilsTech = <Tuile>[
+  Tuile('Ma fiche et mes compétences', Icons.badge, page: MaFiche()),
+  Tuile('Tickets et rapports', Icons.confirmation_number, page: Tickets()),
+  Tuile('Questions à répondre', Icons.help_center, page: QuestionsEquipe()),
+  Tuile('Messagerie', Icons.chat, page: Conversations()),
+  Tuile('Soutien à distance', Icons.screen_share, page: ListeTech('distance')),
+  Tuile('Problèmes corrigés', Icons.build_circle, page: ListeTech('corriges')),
+  Tuile('Rendez-vous des clients', Icons.event, page: RendezVousEquipe()),
+  Tuile('Ordinateurs des clients', Icons.computer, page: OrdisEquipe()),
+  Tuile('Ajouter dans Apprendre', Icons.post_add, page: Conseils()),
+];
 
 class PanneauTech extends StatelessWidget {
   const PanneauTech({super.key});
   @override
   Widget build(BuildContext context) => Page('Panneau technicien', [
-        ...outilsTech(context),
-        option(context, Icons.person_add_alt_1, 'Inviter quelqu’un',
-            const InviterEquipe()),
-        option(context, Icons.star, 'Satisfaction des clients',
-            const RetoursClients()),
-        const SizedBox(height: 12),
-        FilledButton.tonal(
-          onPressed: () => aller(context, const EspaceTech()),
-          child: const Text('Ma disponibilité'),
-        ),
+        grille(const [
+          ...outilsTech,
+          Tuile('Inviter quelqu’un', Icons.person_add_alt_1,
+              page: InviterEquipe()),
+          Tuile('Satisfaction des clients', Icons.star, page: RetoursClients()),
+          Tuile('Ma disponibilité', Icons.toggle_on, page: EspaceTech()),
+        ]),
       ]);
 }
 
@@ -10269,6 +10280,13 @@ const specialites = [
   'Formation',
 ];
 
+const detailsFiche = [
+  ('competences', 'Compétences'),
+  ('forces', 'Points forts'),
+  ('experience', 'Expérience'),
+  ('formation', 'Formations et certifications'),
+];
+
 List<String> specialitesDe(DataSnapshot d) =>
     valeur(d, 'specialites').split(', ').where((x) => x.isNotEmpty).toList();
 
@@ -10306,6 +10324,12 @@ Widget apercuFiche(DataSnapshot d) => Column(children: [
           children: [for (final x in specialitesDe(d)) Chip(label: Text(x))]),
       const SizedBox(height: 8),
       Text(valeur(d, 'presentation'), textAlign: TextAlign.center),
+      for (final (cle, titre) in detailsFiche)
+        if (valeur(d, cle).isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text(titre, style: const TextStyle(fontWeight: FontWeight.bold)),
+          Text(valeur(d, cle), textAlign: TextAlign.center),
+        ],
     ]);
 
 class NosTechniciens extends StatefulWidget {
@@ -10437,6 +10461,9 @@ class _MaFicheState extends State<MaFiche> {
   final prenom = TextEditingController();
   final region = TextEditingController();
   final presentation = TextEditingController();
+  final details = {
+    for (final (cle, _) in detailsFiche) cle: TextEditingController()
+  };
   final choix = <String>{};
   final String uid = monUid() ?? '';
   String photo = '', message = '';
@@ -10450,7 +10477,7 @@ class _MaFicheState extends State<MaFiche> {
 
   @override
   void dispose() {
-    for (final c in [prenom, region, presentation]) {
+    for (final c in [prenom, region, presentation, ...details.values]) {
       c.dispose();
     }
     super.dispose();
@@ -10464,6 +10491,9 @@ class _MaFicheState extends State<MaFiche> {
       prenom.text = valeur(d, 'prenom');
       region.text = valeur(d, 'region');
       presentation.text = valeur(d, 'presentation');
+      for (final e in details.entries) {
+        e.value.text = valeur(d, e.key);
+      }
       photo = valeur(d, 'photo');
       choix.addAll(specialitesDe(d));
       enAttente = attente.exists;
@@ -10513,6 +10543,7 @@ class _MaFicheState extends State<MaFiche> {
         'region': region.text.trim(),
         'presentation': presentation.text.trim(),
         'specialites': specialites.where(choix.contains).join(', '),
+        for (final e in details.entries) e.key: e.value.text.trim(),
         'photo': photo,
         'date': ServerValue.timestamp,
       });
@@ -10584,7 +10615,13 @@ class _MaFicheState extends State<MaFiche> {
                   onSelected: (oui) => setState(
                       () => oui ? choix.add(x) : choix.remove(x))),
           ]),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
+          champ(details['competences']!,
+              'Mes compétences (ex. : Windows, routeurs, récupération de fichiers)', 500, 3),
+          champ(details['forces']!,
+              'Mes points forts (ex. : patient, j’explique clairement)', 500, 3),
+          champ(details['experience']!, 'Expérience (ex. : 8 ans)', 100),
+          champ(details['formation']!, 'Formations et certifications', 500, 3),
           if (message.isNotEmpty) Text(message),
           FilledButton(
               onPressed: enCours ? null : envoyer,
