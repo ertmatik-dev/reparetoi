@@ -183,6 +183,7 @@ class Accueil extends StatelessWidget {
         const AlerteDemandes(),
         const MesMessages(),
         const AlerteSuivi(),
+        const AlerteFactures(),
         const AlerteSatisfaction(),
         const AlerteRetours(),
         const AlerteAvis(),
@@ -2807,6 +2808,42 @@ class Facturation extends StatelessWidget {
     });
   }
 
+  Future<void> lienPaiement(BuildContext context, DataSnapshot f) async {
+    final champ = TextEditingController(text: valeur(f, 'lien'));
+    final v = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Lien de paiement de ${valeur(f, 'numero')}'),
+        content: TextField(
+            controller: champ,
+            decoration: const InputDecoration(
+                labelText: 'Lien https:// (vide pour l’enlever)')),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, champ.text.trim()),
+              child: const Text('Enregistrer')),
+        ],
+      ),
+    );
+    if (v == null || !context.mounted) return;
+    if (v.isNotEmpty && !v.startsWith('https://')) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Le lien doit commencer par https://')));
+      return;
+    }
+    await tenter(context, () async {
+      final copie = 'dossier/${valeur(f, 'client')}/documents/${f.key}';
+      final existe = (await base(copie).get()).exists;
+      await FirebaseDatabase.instance.ref().update({
+        'factures/${f.key}/lien': v.isEmpty ? null : v,
+        if (existe) '$copie/lien': v.isEmpty ? null : v,
+      });
+    });
+  }
+
   @override
   Widget build(BuildContext context) => Page('Facturation', [
         option(context, Icons.settings, 'Réglages de facturation',
@@ -2849,6 +2886,12 @@ class Facturation extends StatelessWidget {
                           FilledButton(
                               onPressed: () => changer(context, f, 'Payée'),
                               child: const Text('Payée')),
+                          OutlinedButton.icon(
+                              icon: const Icon(Icons.link),
+                              label: Text(valeur(f, 'lien').isEmpty
+                                  ? 'Ajouter un lien de paiement'
+                                  : 'Changer le lien de paiement'),
+                              onPressed: () => lienPaiement(context, f)),
                           OutlinedButton(
                               onPressed: () => changer(context, f, 'Annulée'),
                               child: const Text('Annuler la facture')),
@@ -3185,6 +3228,119 @@ class _CourrielClientsState extends State<CourrielClients> {
         FilledButton(
             onPressed: enregistrer, child: const Text('Enregistrer')),
       ]);
+}
+
+class MesFactures extends StatelessWidget {
+  final String uid;
+  const MesFactures(this.uid, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Page('Mes factures', [
+        StreamBuilder(
+          stream: base('dossier/$uid/documents').onValue,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Lecture impossible.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final liste = [
+              for (final d in snap.data!.snapshot.children)
+                if (valeur(d, 'type') == 'Facture') d
+            ].reversed.toList();
+            if (liste.isEmpty) {
+              return const Text('Aucune facture pour le moment.');
+            }
+            final du = liste
+                .where((d) => valeur(d, 'statut') == 'À payer')
+                .fold(0, (s, d) {
+              return s + (enCents(valeur(d, 'montant')) ?? 0);
+            });
+            return Column(children: [
+              Card(
+                child: ListTile(
+                  leading: Icon(du == 0 ? Icons.check_circle : Icons.payments,
+                      color: du == 0 ? Colors.green : Colors.amber),
+                  title: Text(du == 0
+                      ? 'Aucun solde à payer'
+                      : 'Solde à payer : ${argent(du)}'),
+                ),
+              ),
+              for (final d in liste)
+                Card(
+                  child: ExpansionTile(
+                    initiallyExpanded: valeur(d, 'statut') == 'À payer',
+                    title: Text(
+                        '${valeur(d, 'titre')} · ${valeur(d, 'montant')}'),
+                    subtitle: Text(
+                        '${valeur(d, 'date')} · ${valeur(d, 'statut')}'),
+                    childrenPadding: const EdgeInsets.all(12),
+                    children: [
+                      SelectableText(valeur(d, 'fait')),
+                      const SizedBox(height: 12),
+                      if (valeur(d, 'statut') == 'À payer') ...[
+                        if (valeur(d, 'lien').startsWith('https://'))
+                          FilledButton.icon(
+                              icon: const Icon(Icons.lock),
+                              label: const Text('Payer en ligne'),
+                              onPressed: () => launchUrl(
+                                  Uri.parse(valeur(d, 'lien'))))
+                        else
+                          const Text(
+                              'Suis les instructions de paiement indiquées sur la facture.',
+                              textAlign: TextAlign.center),
+                        const Text(
+                            'La facture passe à « Payée » après vérification par l’équipe.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 12)),
+                      ],
+                      TextButton.icon(
+                          icon: const Icon(Icons.copy),
+                          label: const Text('Copier la facture'),
+                          onPressed: () => Clipboard.setData(
+                              ClipboardData(text: valeur(d, 'fait')))),
+                    ],
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]);
+}
+
+// Rappel sur l’accueil quand une facture est à payer.
+class AlerteFactures extends StatelessWidget {
+  const AlerteFactures({super.key});
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, _) {
+        final u = FirebaseAuth.instance.currentUser;
+        if (u == null || u.isAnonymous) return const SizedBox.shrink();
+        return StreamBuilder(
+          stream: base('dossier/${u.uid}/documents').onValue,
+          builder: (context, snap) {
+            final n = snap.data?.snapshot.children
+                    .where((d) =>
+                        valeur(d, 'type') == 'Facture' &&
+                        valeur(d, 'statut') == 'À payer')
+                    .length ??
+                0;
+            if (n == 0) return const SizedBox.shrink();
+            return Card(
+              child: ListTile(
+                leading: const Icon(Icons.payments, color: Colors.amber),
+                title: Text(n == 1
+                    ? '1 facture à payer'
+                    : '$n factures à payer'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => aller(context, MesFactures(u.uid)),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
 }
 
 class Devenir extends StatefulWidget {
@@ -4533,7 +4689,8 @@ class _MonDossierState extends State<MonDossier> {
         option(context, Icons.event, 'Mes rendez-vous', const RendezVous()),
         option(context, Icons.build_circle, 'Rappels d’entretien',
             const Rappels()),
-        option(context, Icons.receipt_long, 'Mes rapports et factures',
+        option(context, Icons.payments, 'Mes factures', MesFactures(uid)),
+        option(context, Icons.receipt_long, 'Mes rapports et soumissions',
             Documents(uid)),
         option(context, Icons.health_and_safety, 'Bilan de santé',
             const Bilan()),
