@@ -45,6 +45,7 @@ Future<void> main() async {
     debugPrint('Firebase : $e');
   }
   pageDemandee = Uri.base.fragment;
+  await lireStyle();
   runApp(const App());
 }
 
@@ -115,7 +116,9 @@ void aller(BuildContext context, Widget page) =>
 class App extends StatelessWidget {
   const App({super.key});
   @override
-  Widget build(BuildContext context) => MaterialApp(
+  Widget build(BuildContext context) => ValueListenableBuilder<String>(
+      valueListenable: styleChoisi,
+      builder: (context, _, __) => MaterialApp(
         builder: (context, child) => MediaQuery.withClampedTextScaling(
           maxScaleFactor: 1.3,
           child: ValueListenableBuilder<bool>(
@@ -125,13 +128,7 @@ class App extends StatelessWidget {
         ),
         title: 'RépareToi',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          brightness: Brightness.dark,
-          colorSchemeSeed: const Color(0xFF00E5FF),
-          scaffoldBackgroundColor: const Color(0xFF070B1F),
-          appBarTheme: const AppBarTheme(
-              backgroundColor: Color(0xFF070B1F), centerTitle: true),
-        ),
+        theme: theme(styleActuel()),
         home: const Porte(),
         // On passe toujours par l’accueil (et la page de bienvenue) d’abord.
         onGenerateInitialRoutes: (_) => [routePour('/', const Porte())],
@@ -141,10 +138,136 @@ class App extends StatelessWidget {
               ? routePour('/', const Porte())
               : routePour(r.name, page());
         },
-      );
+      ));
 }
 
 const version = '1.0-Beta';
+
+// ---------- Les 3 styles au choix ----------
+class Style {
+  final String nom;
+  final Brightness clarte;
+  final Color fond, carte, texte, accent, surAccent;
+  final List<(Color, Color)> tuiles; // (fond, icône et texte)
+  const Style(this.nom, this.clarte, this.fond, this.carte, this.texte,
+      this.accent, this.surAccent, this.tuiles);
+}
+
+const styles = <String, Style>{
+  'chaleureux': Style(
+      'Chaleureux',
+      Brightness.light,
+      Color(0xFFFFF7ED),
+      Color(0xFFFFFFFF),
+      Color(0xFF3B2A20),
+      Color(0xFFC2410C),
+      Color(0xFFFFFFFF), [
+    (Color(0xFFFFEDD5), Color(0xFF9A3412)),
+    (Color(0xFFCCFBF1), Color(0xFF115E59)),
+    (Color(0xFFFEF3C7), Color(0xFF92400E)),
+    (Color(0xFFFCE7F3), Color(0xFF9D174D)),
+    (Color(0xFFDCFCE7), Color(0xFF166534)),
+    (Color(0xFFEDE9FE), Color(0xFF5B21B6)),
+  ]),
+  'doux': Style(
+      'Bleu doux',
+      Brightness.light,
+      Color(0xFFF1F6FF),
+      Color(0xFFFFFFFF),
+      Color(0xFF14233F),
+      Color(0xFF2563EB),
+      Color(0xFFFFFFFF), [
+    (Color(0xFFDBEAFE), Color(0xFF1D4ED8)),
+    (Color(0xFFE0E7FF), Color(0xFF4338CA)),
+    (Color(0xFFCFFAFE), Color(0xFF155E75)),
+    (Color(0xFFDCFCE7), Color(0xFF166534)),
+    (Color(0xFFF3E8FF), Color(0xFF7E22CE)),
+    (Color(0xFFE2E8F0), Color(0xFF334155)),
+  ]),
+  'sombre': Style(
+      'Sombre',
+      Brightness.dark,
+      Color(0xFF1E1B2E),
+      Color(0xFF2B2740),
+      Color(0xFFFFF4E6),
+      Color(0xFFF59E0B),
+      Color(0xFF241A05), [
+    (Color(0xFF4A3420), Color(0xFFFCD34D)),
+    (Color(0xFF1F4744), Color(0xFF5EEAD4)),
+    (Color(0xFF3B2F63), Color(0xFFC4B5FD)),
+    (Color(0xFF55293F), Color(0xFFF9A8D4)),
+    (Color(0xFF24452F), Color(0xFF86EFAC)),
+    (Color(0xFF243B5E), Color(0xFF93C5FD)),
+  ]),
+};
+
+final styleChoisi = ValueNotifier<String>('chaleureux');
+
+Style styleActuel() => styles[styleChoisi.value] ?? styles['chaleureux']!;
+
+Future<void> lireStyle() async {
+  try {
+    final v = (await SharedPreferences.getInstance()).getString('style');
+    if (v != null && styles.containsKey(v)) styleChoisi.value = v;
+  } catch (_) {}
+}
+
+Future<void> choisirStyle(String cle) async {
+  styleChoisi.value = cle;
+  try {
+    await (await SharedPreferences.getInstance()).setString('style', cle);
+  } catch (_) {}
+}
+
+ThemeData theme(Style s) {
+  final couleurs =
+      ColorScheme.fromSeed(seedColor: s.accent, brightness: s.clarte).copyWith(
+          primary: s.accent,
+          onPrimary: s.surAccent,
+          surface: s.fond,
+          onSurface: s.texte);
+  final forme = RoundedRectangleBorder(borderRadius: BorderRadius.circular(18));
+  return ThemeData(
+    colorScheme: couleurs,
+    scaffoldBackgroundColor: s.fond,
+    appBarTheme: AppBarTheme(
+        backgroundColor: s.fond, foregroundColor: s.texte, centerTitle: true),
+    cardTheme: CardThemeData(color: s.carte, shape: forme),
+  );
+}
+
+class BoutonStyle extends StatelessWidget {
+  const BoutonStyle({super.key});
+
+  @override
+  Widget build(BuildContext context) => TextButton.icon(
+        icon: const Icon(Icons.palette),
+        label: const Text('Changer le style'),
+        onPressed: () => showModalBottomSheet<void>(
+          context: context,
+          builder: (c) => SafeArea(
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                for (final e in styles.entries)
+                  ListTile(
+                    leading: CircleAvatar(
+                        backgroundColor: e.value.fond,
+                        child: Icon(Icons.circle, color: e.value.accent)),
+                    title: Text(e.value.nom),
+                    trailing: styleChoisi.value == e.key
+                        ? const Icon(Icons.check)
+                        : null,
+                    onTap: () {
+                      Navigator.pop(c);
+                      choisirStyle(e.key);
+                    },
+                  ),
+              ]),
+            ),
+          ),
+        ),
+      );
+}
 
 class Page extends StatelessWidget {
   final String titre;
@@ -161,17 +284,18 @@ class Page extends StatelessWidget {
                         width: 40, height: 40,
                         filterQuality: FilterQuality.medium),
                     const SizedBox(width: 10),
-                    const Text.rich(TextSpan(
+                    Text.rich(TextSpan(
                         style: TextStyle(fontWeight: FontWeight.w800),
                         children: [
                           TextSpan(text: 'Répare'),
                           TextSpan(
                               text: 'Toi',
-                              style: TextStyle(color: Color(0xFF00E5FF))),
+                              style: TextStyle(
+                                  color: styleActuel().accent)),
                         ])),
                     const SizedBox(width: 8),
                     const Text('Version $version',
-                        style: TextStyle(fontSize: 11, color: Colors.white70)),
+                        style: TextStyle(fontSize: 11)),
                     const AccesEquipe(),
                     const PastilleCredits(),
                   ]))
@@ -299,9 +423,9 @@ class Accueil extends StatelessWidget {
   const Accueil({super.key});
   @override
   Widget build(BuildContext context) => Page('RépareToi', [
-        Align(
-          alignment: Alignment.centerRight,
-          child: PopupMenuButton<String>(
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          const BoutonStyle(),
+          PopupMenuButton<String>(
             icon: const Icon(Icons.menu),
             onSelected: (v) {
               if (v == 'qui') aller(context, const QuiSommesNous());
@@ -319,7 +443,7 @@ class Accueil extends StatelessWidget {
                   value: 'contenu', child: Text('Proposer du contenu')),
             ],
           ),
-        ),
+        ]),
         const AvisCellulaire(),
         const Bonjour(),
         const BandeauAnnonce(),
@@ -408,21 +532,19 @@ class Tuile extends StatelessWidget {
           const Positioned(top: 8, right: 8, child: Nouveau()),
       ]);
 
+  static const ordre = [
+    'J’ai un problème', 'Outils', 'Apprendre', 'Protéger vos données',
+    'Demander une solution', 'Demander de l’aide', //
+  ];
+
   Widget carte(BuildContext context) {
-    const cyan = Color(0xFF00E5FF);
-    const violet = Color(0xFF8B5CF6);
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [cyan, violet]),
-        boxShadow: const [BoxShadow(color: Color(0x6600E5FF), blurRadius: 16)],
-      ),
-      padding: const EdgeInsets.all(2),
-      child: Material(
-        color: const Color(0xFF111936),
+    Theme.of(context); // se redessine quand le style change
+    final couleurs = styleActuel().tuiles;
+    final rang = ordre.indexOf(nom);
+    final (fond, encre) =
+        couleurs[(rang < 0 ? nom.length : rang) % couleurs.length];
+    return Material(
+        color: fond,
         borderRadius: BorderRadius.circular(22),
         child: InkWell(
           borderRadius: BorderRadius.circular(22),
@@ -459,14 +581,14 @@ class Tuile extends StatelessWidget {
                 children: [
                   Icon(icone,
                       size: (place.maxWidth * 0.3).clamp(28.0, 56.0),
-                      color: cyan),
+                      color: encre),
                   SizedBox(height: place.maxWidth < 150 ? 6 : 12),
                   Flexible(
                     child: Text(nom,
                         textAlign: TextAlign.center,
                         overflow: TextOverflow.fade,
                         style: TextStyle(
-                            color: Colors.white,
+                            color: encre,
                             fontSize: place.maxWidth < 150 ? 12 : 14,
                             fontWeight: FontWeight.bold)),
                   ),
@@ -475,8 +597,7 @@ class Tuile extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
+      );
   }
 }
 
@@ -1007,7 +1128,7 @@ class _FormulaireState extends State<Formulaire> {
                 value: accord,
                 onChanged: (v) => setState(() => accord = v ?? false),
               ),
-              Text(erreur, style: const TextStyle(color: Colors.orangeAccent)),
+              Text(erreur, style: const TextStyle(color: Colors.deepOrange)),
               FilledButton(
                 onPressed: enCours ? null : envoyer,
                 child: Text(enCours ? 'Envoi…' : 'Envoyer ma demande'),
@@ -1426,7 +1547,7 @@ class _TestVitesseState extends State<TestVitesse> {
 
   @override
   Widget build(BuildContext context) => Page('Test de vitesse', [
-        const Icon(Icons.speed, size: 100, color: Color(0xFF00E5FF)),
+        Icon(Icons.speed, size: 100, color: styleActuel().accent),
         SelectableText(reseau, textAlign: TextAlign.center),
         const Text('Avec un VPN, l’adresse et le fournisseur sont ceux du VPN.',
             textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),
@@ -4157,7 +4278,9 @@ class _BandeauAnnonceState extends State<BandeauAnnonce> {
           if (texte.isEmpty || texte == masque) return const SizedBox.shrink();
           final alerte = d?.child('alerte').value == true;
           return Card(
-            color: alerte ? Colors.red.shade900 : Colors.indigo.shade900,
+            color: alerte
+                ? Theme.of(context).colorScheme.errorContainer
+                : Theme.of(context).colorScheme.primaryContainer,
             child: ListTile(
               leading: Icon(alerte ? Icons.warning_amber : Icons.info),
               title: Text(texte),
@@ -5129,7 +5252,9 @@ class MesMessages extends StatelessWidget {
             }
             if (recus == 0) return const SizedBox.shrink();
             return Card(
-              color: nouveaux > 0 ? Colors.indigo.shade900 : null,
+              color: nouveaux > 0
+                  ? Theme.of(context).colorScheme.primaryContainer
+                  : null,
               child: ListTile(
                 leading: Badge(
                   isLabelVisible: nouveaux > 0,
@@ -5909,7 +6034,7 @@ class _ChoixForfaitState extends State<ChoixForfait> {
         const Text('Réponds aux 4 questions pour voir la suggestion.')
       else
         Card(
-          color: Colors.indigo.shade900,
+          color: Theme.of(context).colorScheme.primaryContainer,
           child: ListTile(
             leading: const Icon(Icons.speed, size: 36),
             title: Text('Forfait suggéré : environ $vitesse Mb/s',
@@ -6004,7 +6129,7 @@ class _RouteurState extends State<Routeur> {
       const SizedBox(height: 16),
       if (c != null)
         Card(
-          color: Colors.indigo.shade900,
+          color: Theme.of(context).colorScheme.primaryContainer,
           child: ListTile(
             leading: const Icon(Icons.router, size: 36),
             title: Text(c.$1, style: gras),
@@ -7031,7 +7156,7 @@ class _BilanState extends State<Bilan> {
         ),
       if (complet)
         Card(
-          color: Colors.indigo.shade900,
+          color: Theme.of(context).colorScheme.primaryContainer,
           child: ListTile(
             title: Text('Ta note : $note sur ${questions.length}',
                 style: const TextStyle(fontWeight: FontWeight.bold)),
@@ -8047,7 +8172,7 @@ class QuiSommesNous extends StatelessWidget {
 
   Widget bloc(IconData icone, String titre, String texte) => Card(
         child: ListTile(
-          leading: Icon(icone, color: const Color(0xFF00E5FF), size: 32),
+          leading: Icon(icone, color: styleActuel().accent, size: 32),
           title: Text(titre,
               style: const TextStyle(fontWeight: FontWeight.bold)),
           subtitle: Text(texte),
@@ -8069,10 +8194,10 @@ class QuiSommesNous extends StatelessWidget {
         bloc(Icons.engineering, 'Un technicien quand ça se complique',
             'Si le problème est trop avancé, un technicien est là pour le corriger.'),
         const SizedBox(height: 8),
-        const Text(
+        Text(
             'Ici, tu paies pour faire régler un vrai problème, pas pour un simple conseil.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 18, color: Color(0xFF00E5FF))),
+            style: TextStyle(fontSize: 18, color: styleActuel().accent)),
         const SizedBox(height: 12),
         const Text('RépareToi est une production de RSL Informatique.',
             textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),
@@ -9415,7 +9540,7 @@ class _EditerFicheState extends State<EditerFiche> {
             decoration: const InputDecoration(
                 labelText: 'Lien (facultatif, https://…)')),
         if (erreur.isNotEmpty)
-          Text(erreur, style: const TextStyle(color: Colors.orangeAccent)),
+          Text(erreur, style: const TextStyle(color: Colors.deepOrange)),
         const SizedBox(height: 12),
         FilledButton(onPressed: garder, child: const Text('Enregistrer')),
       ]);
@@ -9532,7 +9657,7 @@ class _GererPrixState extends State<GererPrix> {
         for (final (i, nom) in tarifsDefaut.keys.indexed)
           nombre(couts[i], nom),
         if (erreur.isNotEmpty)
-          Text(erreur, style: const TextStyle(color: Colors.orangeAccent)),
+          Text(erreur, style: const TextStyle(color: Colors.deepOrange)),
         const SizedBox(height: 12),
         FilledButton(
             onPressed: enregistrerPrix, child: const Text('Enregistrer')),
@@ -9793,7 +9918,7 @@ class _DonnerSatisfactionState extends State<DonnerSatisfaction> {
                   'J’accepte que ce témoignage et ce nom soient affichés sur le site.')),
         ],
         if (erreur.isNotEmpty)
-          Text(erreur, style: const TextStyle(color: Colors.orangeAccent)),
+          Text(erreur, style: const TextStyle(color: Colors.deepOrange)),
         FilledButton(
             onPressed: envoi ? null : envoyer, child: const Text('Envoyer')),
       ]);
@@ -9933,7 +10058,7 @@ class _RetoursClientsState extends State<RetoursClients> {
                       : 'NON RÉGLÉ',
               style: TextStyle(
                   fontWeight: FontWeight.bold,
-                  color: regle || traite ? null : Colors.orangeAccent)),
+                  color: regle || traite ? null : Colors.deepOrange)),
           if (commentaire.isNotEmpty) Text(commentaire),
           if (temoignage.isNotEmpty)
             Text('Témoignage : « $temoignage » (${r.child('nom').value})'),
