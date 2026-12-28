@@ -215,6 +215,12 @@ class Accueil extends StatelessWidget {
         const Temoignages(),
         const AppuyerRepareToi(),
         const Commanditaires(),
+        Center(
+          child: OutlinedButton.icon(
+              icon: const Icon(Icons.handshake),
+              label: const Text('Devenir commanditaire'),
+              onPressed: () => aller(context, const ProposerCommandite())),
+        ),
       ]);
 }
 
@@ -2066,6 +2072,8 @@ class PanelAdmin extends StatelessWidget {
               page: GererLogiciels()),
           Tuile('Commanditaires', Icons.handshake,
               page: GererCommanditaires()),
+          Tuile('Propositions de commandite', Icons.mark_email_unread,
+              page: PropositionsCommandite()),
           Tuile('Bannière « À savoir »', Icons.campaign,
               page: AnnonceAdmin()),
           Tuile('Infos du jour', Icons.update, page: InfosAdmin()),
@@ -6826,6 +6834,189 @@ class Commanditaires extends StatelessWidget {
       },
     );
   }
+}
+
+const typesCommandite = ['Commandite', 'Échange de publicité', 'Les deux'];
+
+class ProposerCommandite extends StatefulWidget {
+  const ProposerCommandite({super.key});
+  @override
+  State<ProposerCommandite> createState() => _ProposerCommanditeState();
+}
+
+class _ProposerCommanditeState extends State<ProposerCommandite> {
+  // (clé, titre, lignes, longueur maximale)
+  static const champs = [
+    ('entreprise', 'Nom de l’entreprise', 1, 100),
+    ('contact', 'Ton nom', 1, 100),
+    ('courriel', 'Courriel', 1, 200),
+    ('telephone', 'Téléphone (facultatif)', 1, 30),
+    ('site', 'Site web ou page Facebook (facultatif)', 1, 300),
+    ('pourquoi', 'Pourquoi es-tu intéressé ?', 4, 1500),
+    ('aide', 'Comment ton entreprise pourrait aider RépareToi ?', 4, 1500),
+  ];
+  final saisies = {for (final c in champs) c.$1: TextEditingController()};
+  String type = 'Commandite', message = '';
+  bool accord = false, enCours = false, envoye = false;
+
+  @override
+  void dispose() {
+    for (final c in saisies.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  String lire(String cle) => saisies[cle]!.text.trim();
+
+  Future<void> envoyer() async {
+    if (lire('entreprise').isEmpty ||
+        lire('contact').isEmpty ||
+        !lire('courriel').contains('@') ||
+        lire('pourquoi').isEmpty ||
+        lire('aide').isEmpty ||
+        !accord) {
+      setState(() => message =
+          'Remplis les champs obligatoires et coche la case.');
+      return;
+    }
+    setState(() {
+      enCours = true;
+      message = '';
+    });
+    var ok = false;
+    try {
+      final auth = FirebaseAuth.instance;
+      if (auth.currentUser == null) await auth.signInAnonymously();
+      await base('commandites').push().set({
+        for (final c in champs) c.$1: lire(c.$1),
+        'type': type,
+        'date': jourTexte(DateTime.now()),
+      }).timeout(const Duration(seconds: 15));
+      ok = true;
+    } catch (e) {
+      debugPrint('Commandite : $e');
+    }
+    // Copie par courriel à l’équipe (formulaire « rapport » de Netlify).
+    if (ok) {
+      try {
+        await http.post(Uri.base.resolve('/__forms.html'), body: {
+          'form-name': 'rapport',
+          'ticket': 'Proposition de commandite',
+          'technicien': type,
+          'client': lire('entreprise'),
+          'rapport': [
+            for (final c in champs) '${c.$2} : ${lire(c.$1)}'
+          ].join('\n'),
+        }).timeout(const Duration(seconds: 20));
+      } catch (e) {
+        debugPrint('Courriel : $e');
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      enCours = false;
+      envoye = ok;
+      if (!ok) message = 'L’envoi a échoué. Écris-nous à $courriel.';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Page(
+      'Devenir commanditaire',
+      envoye
+          ? const [
+              Icon(Icons.check_circle, size: 80, color: Colors.green),
+              Text('Merci ! Ta proposition est envoyée. Nous te répondrons.',
+                  textAlign: TextAlign.center),
+            ]
+          : [
+              const Text(
+                  'Propose une commandite ou un échange de publicité avec RépareToi.',
+                  textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final t in typesCommandite)
+                  ChoiceChip(
+                      label: Text(t),
+                      selected: type == t,
+                      onSelected: (_) => setState(() => type = t)),
+              ]),
+              for (final c in champs)
+                TextField(
+                    controller: saisies[c.$1],
+                    maxLines: c.$3,
+                    maxLength: c.$4,
+                    decoration: InputDecoration(labelText: c.$2)),
+              CheckboxListTile(
+                  value: accord,
+                  onChanged: (v) => setState(() => accord = v ?? false),
+                  title: const Text(
+                      'J’accepte que RépareToi conserve ces renseignements pour me répondre.')),
+              if (message.isNotEmpty)
+                Text(message, textAlign: TextAlign.center),
+              FilledButton(
+                  onPressed: enCours ? null : envoyer,
+                  child: const Text('Envoyer ma proposition')),
+            ]);
+}
+
+class PropositionsCommandite extends StatelessWidget {
+  const PropositionsCommandite({super.key});
+  @override
+  Widget build(BuildContext context) => Page('Propositions de commandite', [
+        elements(
+            'commandites',
+            'Aucune proposition pour le moment.',
+            (d) => Card(
+                  child: ExpansionTile(
+                    title: Text(valeur(d, 'entreprise')),
+                    subtitle: Text(
+                        '${valeur(d, 'type')} · ${valeur(d, 'date')}'),
+                    childrenPadding: const EdgeInsets.all(12),
+                    expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SelectableText(
+                          '${valeur(d, 'contact')}\n${valeur(d, 'courriel')}\n'
+                          '${valeur(d, 'telephone')}\n${valeur(d, 'site')}\n\n'
+                          'Pourquoi : ${valeur(d, 'pourquoi')}\n\n'
+                          'Comment aider : ${valeur(d, 'aide')}'),
+                      Wrap(spacing: 8, children: [
+                        TextButton.icon(
+                            icon: const Icon(Icons.mail),
+                            label: const Text('Répondre'),
+                            onPressed: () => launchUrl(Uri.parse(
+                                'mailto:${Uri.encodeComponent(valeur(d, 'courriel'))}'
+                                '?subject=${Uri.encodeComponent('RépareToi — ta proposition')}'))),
+                        TextButton.icon(
+                            icon: const Icon(Icons.delete),
+                            label: const Text('Supprimer'),
+                            onPressed: () async {
+                              final ok = await showDialog<bool>(
+                                context: context,
+                                builder: (c) => AlertDialog(
+                                  title: const Text(
+                                      'Supprimer cette proposition ?'),
+                                  actions: [
+                                    TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(c, false),
+                                        child: const Text('Annuler')),
+                                    FilledButton(
+                                        onPressed: () => Navigator.pop(c, true),
+                                        child: const Text('Supprimer')),
+                                  ],
+                                ),
+                              );
+                              if (ok == true && context.mounted) {
+                                await tenter(context, () => d.ref.remove());
+                              }
+                            }),
+                      ]),
+                    ],
+                  ),
+                )),
+      ]);
 }
 
 class GererCommanditaires extends StatefulWidget {
