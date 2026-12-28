@@ -44,6 +44,7 @@ Future<void> main() async {
     firebaseOk = false;
     debugPrint('Firebase : $e');
   }
+  pageDemandee = Uri.base.fragment;
   runApp(const App());
 }
 
@@ -56,8 +57,60 @@ const services = {
   'Formation': Icons.school,
 };
 
+// ---------- Une adresse par page, pour pouvoir la partager ----------
+// Exemple : https://reparetoi.netlify.app/#/imprimante
+final adresses = <String, Widget Function()>{
+  '/probleme': () => const Groupe('J’ai un problème'),
+  '/outils': () => const Groupe('Outils'),
+  '/apprendre': () => const Groupe('Apprendre'),
+  '/internet': () => const Solutions('Internet / Wi-Fi'),
+  '/imprimante': () => const Solutions('Imprimante'),
+  '/ordinateur-lent': () => const Solutions('Ordinateur lent'),
+  '/virus': () => const Solutions('Virus / piratage'),
+  '/installation': () => const Solutions('Installation'),
+  '/top-windows': () => const TopWindows(),
+  '/mes-demandes': () => const MesDemandes(),
+  '/test-vitesse': () => const TestVitesse(),
+  '/mon-ordi': () => const MonOrdi(),
+  '/cartouche': () => const Cartouche(),
+  '/logiciels': () => const Logiciels(),
+  '/trucs-astuces': () => const Astuces(),
+  '/routeur': () => const Routeur(),
+  '/formation': () => const Formation(),
+  '/conseils': () => const Conseils(),
+  '/proteger': () => const Donnees(),
+  '/demander-solution': () => const DemanderSolution(),
+  '/qui-sommes-nous': () => const QuiSommesNous(),
+  '/nous-joindre': () => const Joindre(),
+  '/confidentialite': () => const Confidentialite(),
+  '/avis': () => const DonnerAvis(),
+  '/proposer-contenu': () => const ProposerContenu(),
+  '/commandite': () => const ProposerCommandite(),
+  '/connexion': () => const Compte(),
+};
+
+// Adresse d’une page, ou null si elle n’est pas partageable.
+String? adresseDe(Widget page) {
+  for (final a in adresses.entries) {
+    final autre = a.value();
+    if (autre.runtimeType != page.runtimeType) continue;
+    if (page is Groupe && page.nom != (autre as Groupe).nom) continue;
+    if (page is Solutions && page.service != (autre as Solutions).service) {
+      continue;
+    }
+    return a.key;
+  }
+  return null;
+}
+
+// Page demandée dans le lien au moment d’ouvrir le site.
+String? pageDemandee;
+
+Route<dynamic> routePour(String? nom, Widget page) => MaterialPageRoute(
+    settings: RouteSettings(name: nom), builder: (_) => page);
+
 void aller(BuildContext context, Widget page) =>
-    Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    Navigator.push(context, routePour(adresseDe(page), page));
 
 class App extends StatelessWidget {
   const App({super.key});
@@ -80,6 +133,14 @@ class App extends StatelessWidget {
               backgroundColor: Color(0xFF070B1F), centerTitle: true),
         ),
         home: const Porte(),
+        // On passe toujours par l’accueil (et la page de bienvenue) d’abord.
+        onGenerateInitialRoutes: (_) => [routePour('/', const Porte())],
+        onGenerateRoute: (r) {
+          final page = adresses[r.name];
+          return page == null
+              ? routePour('/', const Porte())
+              : routePour(r.name, page());
+        },
       );
 }
 
@@ -136,6 +197,23 @@ class Page extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                 children: [
                   ...enfants,
+                  if (adresses.containsKey(
+                      ModalRoute.of(context)?.settings.name)) ...[
+                    const SizedBox(height: 16),
+                    TextButton.icon(
+                      icon: const Icon(Icons.link),
+                      label: const Text('Copier le lien de cette page'),
+                      onPressed: () async {
+                        final nom = ModalRoute.of(context)!.settings.name;
+                        final messages = ScaffoldMessenger.of(context);
+                        final base = Uri.base;
+                        await Clipboard.setData(ClipboardData(
+                            text: '${base.origin}${base.path}#$nom'));
+                        messages.showSnackBar(const SnackBar(
+                            content: Text('Lien copié. Tu peux le coller.')));
+                      },
+                    ),
+                  ],
                   if (Navigator.canPop(context)) ...[
                     const SizedBox(height: 24),
                     OutlinedButton.icon(
@@ -7953,7 +8031,15 @@ class _PorteState extends State<Porte> {
   @override
   Widget build(BuildContext context) {
     if (vue == null) return const Scaffold();
-    if (vue!) return const Accueil();
+    if (vue!) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final nom = pageDemandee;
+        final page = adresses[nom];
+        pageDemandee = null;
+        if (mounted && page != null) aller(context, page());
+      });
+      return const Accueil();
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('Bienvenue sur RépareToi')),
       body: SafeArea(
@@ -8138,9 +8224,21 @@ Future<void> noterInvitation() async {
 Future<void> reclamerInvitation() async {
   try {
     final p = await SharedPreferences.getInstance();
+    var u = FirebaseAuth.instance.currentUser;
+    if (u == null || u.isAnonymous) return;
+    // Retient les comptes utilisés dans ce navigateur, contre les faux comptes.
+    final vus = p.getStringList('comptes_vus') ?? [];
+    if (!vus.contains(u.uid)) {
+      vus.add(u.uid);
+      await p.setStringList('comptes_vus', vus);
+    }
     final parrain = p.getString('invite');
-    final u = FirebaseAuth.instance.currentUser;
-    if (parrain == null || u == null || u.isAnonymous) return;
+    if (parrain == null) return;
+    // Un autre compte a déjà servi ici : aucune récompense.
+    if (vus.length > 1 || (p.getBool('parrainage_fait') ?? false)) {
+      await p.remove('invite');
+      return;
+    }
     final cree = u.metadata.creationTime;
     // Seulement pour un nouveau compte, pas pour soi-même.
     if (parrain == u.uid ||
@@ -8148,6 +8246,11 @@ Future<void> reclamerInvitation() async {
       await p.remove('invite');
       return;
     }
+    // Le courriel doit être validé. Sinon, on réessaiera plus tard.
+    await u.reload();
+    u = FirebaseAuth.instance.currentUser;
+    if (u == null || !u.emailVerified) return;
+    await u.getIdToken(true);
     if (!(await base('filleuls/${u.uid}').get()).exists) {
       await FirebaseDatabase.instance.ref().update({
         'filleuls/${u.uid}': parrain,
@@ -8155,6 +8258,7 @@ Future<void> reclamerInvitation() async {
         'credits/$parrain/solde': ServerValue.increment(creditsParInvitation),
         'credits/$parrain/invites': ServerValue.increment(1),
       });
+      await p.setBool('parrainage_fait', true);
     }
     await p.remove('invite');
   } catch (_) {
@@ -8221,7 +8325,8 @@ class _CarteCreditsState extends State<CarteCredits> {
                   const SizedBox(height: 8),
                   const Text(
                       'Invite quelqu’un : tu reçois $creditsParInvitation crédits '
-                      'quand il crée son compte avec ton lien et se connecte.'),
+                      'quand il crée son compte avec ton lien, valide son courriel '
+                      'et se connecte. Un seul compte récompensé par appareil.'),
                   const Text(
                       'Bonus : $creditsBonusService crédits de plus s’il reçoit '
                       'un service d’un technicien dans ses $joursBonus premiers jours.'),
