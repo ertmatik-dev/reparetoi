@@ -1427,7 +1427,7 @@ class Confidentialite extends StatelessWidget {
             'Responsable des renseignements personnels : $responsable, $courriel.\n\n'
             'Ce que nous recueillons : ton nom, ton courriel ou téléphone, la description du problème et les solutions consultées, seulement quand tu envoies une demande.\n\n'
             'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
-            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis, les propositions de contenu, les appareils et les specs d’ordinateur envoyées par l’outil, rendez-vous, rapports et factures, et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
+            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis, les propositions de contenu, les appareils et les specs d’ordinateur envoyées par l’outil, rendez-vous, rapports et factures, et compte les visites et les personnes en ligne avec un identifiant anonyme. Si tu te connectes avec Google, Google nous transmet ton nom et ton courriel. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
             'Tes droits : tu peux demander l’accès, la correction ou la suppression de tes renseignements à $courriel. Tu peux aussi porter plainte à la Commission d’accès à l’information du Québec.\n\n'
@@ -1701,6 +1701,41 @@ class _CompteState extends State<Compte> {
     }
   }
 
+  Future<void> avecGoogle() async {
+    setState(() => message = '');
+    try {
+      final auth = FirebaseAuth.instance;
+      await auth.setLanguageCode('fr');
+      final c = await auth.signInWithPopup(GoogleAuthProvider()
+        ..setCustomParameters({'prompt': 'select_account'}));
+      final u = c.user!;
+      // Première visite : on crée le profil client.
+      if (!(await base('users/${u.uid}').get()).exists) {
+        await sauverProfil(
+            u.uid, u.displayName ?? '', u.email ?? '');
+      }
+      await noterConnexion(u.uid);
+    } catch (e) {
+      final code = e is FirebaseException ? e.code : '$e';
+      final texte = switch (code) {
+        'popup-closed-by-user' ||
+        'cancelled-popup-request' =>
+          'Connexion annulée.',
+        'popup-blocked' =>
+          'Ton navigateur a bloqué la fenêtre Google. Autorise les fenêtres pour ce site.',
+        'operation-not-allowed' =>
+          'La connexion Google n’est pas activée dans Firebase.',
+        'unauthorized-domain' =>
+          'Ce site n’est pas dans les domaines autorisés de Firebase.',
+        'account-exists-with-different-credential' =>
+          'Ce courriel a déjà un compte. Connecte-toi avec le mot de passe.',
+        'network-request-failed' => 'Pas de connexion Internet.',
+        _ => 'Échec. Code : $code',
+      };
+      if (mounted) setState(() => message = texte);
+    }
+  }
+
   Future<void> verifier({bool renvoyer = false}) async {
     try {
       final auth = FirebaseAuth.instance;
@@ -1748,6 +1783,29 @@ class _CompteState extends State<Compte> {
         final u = FirebaseAuth.instance.currentUser;
         if (u == null || u.isAnonymous) {
           return Page(inscription ? 'Inscription' : 'Connexion', [
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                  backgroundColor: Colors.white,
+                  foregroundColor: Colors.black87),
+              icon: const Text('G',
+                  style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF4285F4))),
+              label: const Text('Continuer avec Google'),
+              onPressed: avecGoogle,
+            ),
+            const SizedBox(height: 4),
+            TextButton(
+              onPressed: () => aller(context, const Confidentialite()),
+              child: const Text(
+                  'En continuant avec Google, tu acceptes la politique de confidentialité.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12)),
+            ),
+            const Text('— ou avec ton courriel —',
+                textAlign: TextAlign.center),
             if (inscription)
               TextField(
                   controller: nom,
@@ -4434,7 +4492,7 @@ class Donnees extends StatelessWidget {
 }
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
-const nouveautes = <String>{'Commanditaires'};
+const nouveautes = <String>{};
 
 class Nouveau extends StatelessWidget {
   const Nouveau({super.key});
