@@ -1444,7 +1444,7 @@ const texteConfidentialite = Text('POLITIQUE DE CONFIDENTIALITÉ\n\n'
             'Responsable des renseignements personnels : $responsable, $courriel.\n\n'
             'Ce que nous recueillons : ton nom, ton courriel ou téléphone, la description du problème et les solutions consultées, seulement quand tu envoies une demande.\n\n'
             'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
-            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis, les propositions de contenu, les appareils et les specs d’ordinateur envoyées par l’outil, rendez-vous, rapports et factures, et compte les visites et les personnes en ligne avec un identifiant anonyme. Si tu te connectes avec Google, Google nous transmet ton nom et ton courriel. Ces renseignements peuvent être traités hors du Québec.\n\n'
+            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis, les propositions de contenu, les appareils et les specs d’ordinateur envoyées par l’outil, rendez-vous, rapports et factures, et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
             'Invitations et crédits : si tu t’inscris avec un lien d’invitation, nous notons quel compte t’a invité. La personne qui t’a invité voit son nombre de crédits et d’invitations, et peut recevoir un bonus si tu utilises un service de technicien dans tes 30 premiers jours.\n\n'
@@ -1460,6 +1460,7 @@ DatabaseReference base(String chemin) => FirebaseDatabase.instance.ref(chemin);
 
 Future<void> compter() async {
   await noterInvitation();
+  await noterCadeau();
   try {
     final auth = FirebaseAuth.instance;
     try {
@@ -1477,6 +1478,7 @@ Future<void> compter() async {
       bloque.value = false;
       if (u != null && !u.isAnonymous) {
         noterConnexion(u.uid);
+        reclamerCadeau();
         reclamerInvitation();
         acces = base('users/${u.uid}/actif').onValue.listen(
             (e) => bloque.value = e.snapshot.value == false,
@@ -1645,6 +1647,9 @@ class _EspaceTechState extends State<EspaceTech> {
   }
 }
 
+// Mettre à true pour réafficher la connexion Google.
+const googleActif = false;
+
 Future<void> sauverProfil(String uid, String nom, String email,
         [String role = 'client']) =>
     base('users/$uid')
@@ -1808,6 +1813,7 @@ class _CompteState extends State<Compte> {
         final u = FirebaseAuth.instance.currentUser;
         if (u == null || u.isAnonymous) {
           return Page(inscription ? 'Inscription' : 'Connexion', [
+            if (googleActif) ...[
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                   minimumSize: const Size.fromHeight(52),
@@ -1831,6 +1837,7 @@ class _CompteState extends State<Compte> {
             ),
             const Text('— ou avec ton courriel —',
                 textAlign: TextAlign.center),
+            ],
             if (inscription)
               TextField(
                   controller: nom,
@@ -1944,6 +1951,8 @@ class PanelAdmin extends StatelessWidget {
               page: OrdisEquipe()),
           Tuile('Utilisateurs', Icons.people, page: Utilisateurs()),
           Tuile('Crédits', Icons.toll, page: GererCredits()),
+          Tuile('Inviter quelqu’un', Icons.person_add_alt_1,
+              page: InviterEquipe(admin: true)),
           Tuile('Candidatures de technicien', Icons.engineering,
               page: Candidatures()),
           Tuile('Commanditaires', Icons.handshake,
@@ -5476,6 +5485,8 @@ class PanneauTech extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Page('Panneau technicien', [
         ...outilsTech(context),
+        option(context, Icons.person_add_alt_1, 'Inviter quelqu’un',
+            const InviterEquipe()),
         const SizedBox(height: 12),
         FilledButton.tonal(
           onPressed: () => aller(context, const EspaceTech()),
@@ -6829,4 +6840,111 @@ class Membres extends StatelessWidget {
               onPressed: () => aller(context, const Compte()),
               child: const Text('Me connecter ou créer un compte')),
         ]));
+}
+
+// ---------- Invitations de l’équipe ----------
+// Technicien : lien simple, sans crédit. Admin : avec ou sans crédits-cadeaux.
+class InviterEquipe extends StatefulWidget {
+  final bool admin;
+  const InviterEquipe({this.admin = false, super.key});
+  @override
+  State<InviterEquipe> createState() => _InviterEquipeState();
+}
+
+class _InviterEquipeState extends State<InviterEquipe> {
+  int cadeau = 0;
+  String lien = '';
+  bool enCours = false;
+
+  Future<void> creer() async {
+    final messages = ScaffoldMessenger.of(context);
+    setState(() => enCours = true);
+    try {
+      var nouveau = Uri.base.origin;
+      if (widget.admin && cadeau > 0) {
+        // Chaque lien avec crédits ne sert qu’une seule fois.
+        final alea = Random.secure();
+        const lettres = 'abcdefghjkmnpqrstuvwxyz23456789';
+        final code = List.generate(
+            20, (_) => lettres[alea.nextInt(lettres.length)]).join();
+        await base('invitations/$code').set({
+          'credits': cadeau,
+          'date': ServerValue.timestamp,
+        });
+        nouveau = '$nouveau/?cadeau=$code';
+      }
+      await Clipboard.setData(ClipboardData(
+          text: 'Essaie RépareToi pour régler tes problèmes d’ordinateur : $nouveau'));
+      if (mounted) setState(() => lien = nouveau);
+      messages.showSnackBar(
+          const SnackBar(content: Text('Lien copié. Envoie-le !')));
+    } catch (_) {
+      messages.showSnackBar(const SnackBar(
+          content: Text('Impossible de créer ou copier le lien.')));
+    }
+    if (mounted) setState(() => enCours = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Inviter quelqu’un', [
+        if (widget.admin) ...[
+          const Text('Crédits offerts à la personne invitée'),
+          const SizedBox(height: 8),
+          SegmentedButton<int>(
+            segments: const [
+              ButtonSegment(value: 0, label: Text('Aucun')),
+              ButtonSegment(value: 10, label: Text('10')),
+              ButtonSegment(value: 30, label: Text('30')),
+              ButtonSegment(value: 60, label: Text('60')),
+            ],
+            selected: {cadeau},
+            onSelectionChanged: (v) => setState(() {
+              cadeau = v.first;
+              lien = '';
+            }),
+          ),
+          if (cadeau > 0)
+            const Text('Ce lien ne fonctionne qu’une fois : crée un lien par personne.'),
+        ] else
+          const Text('Ce lien ne donne aucun crédit.'),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          icon: const Icon(Icons.copy),
+          label: const Text('Copier un lien d’invitation'),
+          onPressed: enCours ? null : creer,
+        ),
+        if (lien.isNotEmpty) SelectableText(lien),
+      ]);
+}
+
+Future<void> noterCadeau() async {
+  try {
+    final code = Uri.base.queryParameters['cadeau'];
+    if (code == null || !RegExp(r'^[a-z0-9]{20}$').hasMatch(code)) return;
+    await (await SharedPreferences.getInstance()).setString('cadeau', code);
+  } catch (_) {}
+}
+
+// Ajoute les crédits-cadeaux à la première connexion de la personne invitée.
+Future<void> reclamerCadeau() async {
+  try {
+    final p = await SharedPreferences.getInstance();
+    final code = p.getString('cadeau');
+    final u = FirebaseAuth.instance.currentUser;
+    if (code == null || u == null || u.isAnonymous) return;
+    final invitation = await base('invitations/$code').get();
+    final n = (invitation.child('credits').value as num?)?.toInt();
+    if (n != null &&
+        !invitation.child('utilisePar').exists &&
+        !(await base('cadeaux/${u.uid}').get()).exists) {
+      await FirebaseDatabase.instance.ref().update({
+        'cadeaux/${u.uid}': code,
+        'invitations/$code/utilisePar': u.uid,
+        'credits/${u.uid}/solde': ServerValue.increment(n),
+      });
+    }
+    await p.remove('cadeau');
+  } catch (_) {
+    // On réessaiera à la prochaine visite.
+  }
 }
