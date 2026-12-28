@@ -173,6 +173,7 @@ class Accueil extends StatelessWidget {
           ),
         ),
         const AvisCellulaire(),
+        const Actualites(),
         const Bonjour(),
         const BandeauAnnonce(),
         const BoutonsCompte(),
@@ -223,6 +224,7 @@ const groupes = <String, List<Tuile>>{
     Tuile('Test de vitesse', Icons.network_check),
     Tuile('C’est quoi mon ordi ?', Icons.info),
     Tuile('Trouver ma cartouche', Icons.format_color_fill),
+    Tuile('Logiciels', Icons.download, page: Logiciels()),
   ],
   'Apprendre': [
     Tuile('Trucs et astuces', Icons.lightbulb),
@@ -1976,6 +1978,8 @@ class PanelAdmin extends StatelessWidget {
               page: InviterEquipe(admin: true)),
           Tuile('Candidatures de technicien', Icons.engineering,
               page: Candidatures()),
+          Tuile('Gérer les logiciels', Icons.download,
+              page: GererLogiciels()),
           Tuile('Commanditaires', Icons.handshake,
               page: GererCommanditaires()),
           Tuile('Bannière « À savoir »', Icons.campaign,
@@ -4581,7 +4585,7 @@ class Donnees extends StatelessWidget {
 }
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
-const nouveautes = <String>{};
+const nouveautes = <String>{'Outils', 'Logiciels'};
 
 class Nouveau extends StatelessWidget {
   const Nouveau({super.key});
@@ -5859,6 +5863,346 @@ class _GererCommanditairesState extends State<GererCommanditaires> {
                   ),
                 )),
       ]);
+}
+
+Widget imageLogiciel(DataSnapshot d) {
+  const defaut = Icon(Icons.apps, size: 40, color: Colors.blueGrey);
+  try {
+    final texte = valeur(d, 'image');
+    if (texte.isEmpty) return defaut;
+    return Image.memory(base64Decode(texte),
+        fit: BoxFit.contain,
+        errorBuilder: (context, erreur, trace) => defaut);
+  } catch (_) {
+    return defaut;
+  }
+}
+
+Widget cadreLogiciel(DataSnapshot d) => Container(
+    width: 56,
+    height: 56,
+    padding: const EdgeInsets.all(4),
+    decoration: BoxDecoration(
+        color: Colors.white, borderRadius: BorderRadius.circular(10)),
+    child: imageLogiciel(d));
+
+class Logiciels extends StatelessWidget {
+  const Logiciels({super.key});
+  @override
+  Widget build(BuildContext context) => Page('Logiciels', [
+        const Text(
+            'Des logiciels utiles choisis par l’équipe. '
+            'Vérifie toujours ce que tu installes.',
+            textAlign: TextAlign.center),
+        const SizedBox(height: 12),
+        if (!firebaseOk)
+          const Text('La liste n’est pas disponible pour le moment.')
+        else
+          elements(
+              'logiciels',
+              'Aucun logiciel pour le moment.',
+              (d) => Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(children: [
+                              cadreLogiciel(d),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                  child: Text(valeur(d, 'nom'),
+                                      style: const TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.bold))),
+                            ]),
+                            if (valeur(d, 'description').isNotEmpty)
+                              Padding(
+                                  padding: const EdgeInsets.only(top: 8),
+                                  child: Text(valeur(d, 'description'))),
+                            const SizedBox(height: 8),
+                            FilledButton.icon(
+                                icon: const Icon(Icons.download),
+                                label: const Text('Télécharger'),
+                                onPressed: () => launchUrl(
+                                    Uri.parse(valeur(d, 'lien')))),
+                          ]),
+                    ),
+                  )),
+      ]);
+}
+
+class GererLogiciels extends StatefulWidget {
+  const GererLogiciels({super.key});
+  @override
+  State<GererLogiciels> createState() => _GererLogicielsState();
+}
+
+class _GererLogicielsState extends State<GererLogiciels> {
+  final nom = TextEditingController();
+  final description = TextEditingController();
+  final lien = TextEditingController();
+  Uint8List? image;
+  String? cle; // logiciel en cours de modification
+  String message = '';
+  bool enCours = false;
+
+  @override
+  void dispose() {
+    nom.dispose();
+    description.dispose();
+    lien.dispose();
+    super.dispose();
+  }
+
+  void vider() {
+    cle = null;
+    image = null;
+    nom.clear();
+    description.clear();
+    lien.clear();
+  }
+
+  void modifier(DataSnapshot d) {
+    setState(() {
+      cle = d.key;
+      nom.text = valeur(d, 'nom');
+      description.text = valeur(d, 'description');
+      lien.text = valeur(d, 'lien');
+      try {
+        final texte = valeur(d, 'image');
+        image = texte.isEmpty ? null : base64Decode(texte);
+      } catch (_) {
+        image = null;
+      }
+      message = 'Modification de « ${nom.text} » : voir le formulaire en haut.';
+    });
+  }
+
+  Future<void> supprimer(DataSnapshot d) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Supprimer « ${valeur(d, 'nom')} » ?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Supprimer')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await tenter(context, () => d.ref.remove());
+    if (mounted && cle == d.key) setState(vider);
+  }
+
+  Future<void> choisir() async {
+    try {
+      final f = await ImagePicker().pickImage(
+          source: ImageSource.gallery,
+          maxWidth: 300,
+          maxHeight: 300,
+          imageQuality: 85);
+      if (f == null) return;
+      final octets = await f.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        if (octets.length > 200000) {
+          message = 'Image trop lourde. Choisis une image plus petite.';
+        } else {
+          image = octets;
+          message = '';
+        }
+      });
+    } catch (e) {
+      if (mounted) setState(() => message = 'Image non lue : $e');
+    }
+  }
+
+  Future<void> enregistrer() async {
+    var url = lien.text.trim();
+    if (url.isNotEmpty && !url.contains('://')) url = 'https://$url';
+    if (nom.text.trim().isEmpty ||
+        !url.startsWith('https://') ||
+        url.length > 500) {
+      setState(() => message =
+          'Écris le nom et colle un lien sécurisé (https://…).');
+      return;
+    }
+    setState(() => enCours = true);
+    try {
+      final modification = cle != null;
+      await (modification
+              ? base('logiciels/$cle')
+              : base('logiciels').push())
+          .set({
+        'nom': nom.text.trim(),
+        'description': description.text.trim(),
+        'lien': url,
+        if (image != null) 'image': base64Encode(image!),
+      });
+      vider();
+      message = modification
+          ? 'Modifications enregistrées ✔'
+          : 'Logiciel ajouté ✔';
+    } catch (e) {
+      message = 'L’enregistrement a échoué. Vérifie les règles Firebase. ($e)';
+    }
+    if (mounted) setState(() => enCours = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Gérer les logiciels', [
+        TextField(
+            controller: nom,
+            maxLength: 60,
+            decoration: const InputDecoration(labelText: 'Nom du logiciel')),
+        TextField(
+            controller: description,
+            maxLength: 300,
+            maxLines: 3,
+            decoration: const InputDecoration(labelText: 'Description')),
+        TextField(
+            controller: lien,
+            decoration: const InputDecoration(
+                labelText: 'Lien de téléchargement', hintText: 'https://…')),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+            icon: const Icon(Icons.image),
+            label: Text(image == null ? 'Choisir l’image' : 'Changer l’image'),
+            onPressed: choisir),
+        if (image != null)
+          Padding(
+              padding: const EdgeInsets.all(8),
+              child: Image.memory(image!, height: 90)),
+        FilledButton(
+            onPressed: enCours ? null : enregistrer,
+            child: Text(
+                cle == null ? 'Ajouter' : 'Enregistrer les modifications')),
+        if (cle != null)
+          TextButton(
+              onPressed: () => setState(() {
+                    vider();
+                    message = '';
+                  }),
+              child: const Text('Annuler la modification')),
+        if (message.isNotEmpty) Text(message, textAlign: TextAlign.center),
+        const Divider(height: 32),
+        elements(
+            'logiciels',
+            'Aucun logiciel.',
+            (d) => Card(
+                  child: ListTile(
+                    leading: cadreLogiciel(d),
+                    title: Text(valeur(d, 'nom')),
+                    subtitle: Text(valeur(d, 'lien')),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      IconButton(
+                          tooltip: 'Modifier',
+                          icon: const Icon(Icons.edit),
+                          onPressed: () => modifier(d)),
+                      IconButton(
+                          tooltip: 'Supprimer',
+                          icon: const Icon(Icons.delete),
+                          onPressed: () => supprimer(d)),
+                    ]),
+                  ),
+                )),
+      ]);
+}
+
+// Nouvelles importantes, mises à jour par GitHub (actualites.yml).
+class Actualites extends StatefulWidget {
+  const Actualites({super.key});
+  @override
+  State<Actualites> createState() => _ActualitesState();
+}
+
+class _ActualitesState extends State<Actualites> {
+  static const adresse =
+      'https://raw.githubusercontent.com/ertmatik-dev/reparetoi/actualites/actualites.json';
+  List<Map<String, String>> liste = [];
+
+  @override
+  void initState() {
+    super.initState();
+    charger();
+  }
+
+  Future<void> charger() async {
+    try {
+      final r = await http.get(Uri.parse(adresse));
+      if (r.statusCode != 200) return;
+      final donnees = jsonDecode(utf8.decode(r.bodyBytes)) as List;
+      final lues = [
+        for (final a in donnees)
+          if ('${a['lien']}'.startsWith('https://cyber.gc.ca/'))
+            {
+              'titre': '${a['titre']}',
+              'lien': '${a['lien']}',
+              'date': '${a['date']}',
+            }
+      ];
+      if (mounted) setState(() => liste = lues);
+    } catch (_) {
+      // Sans nouvelles, la bannière reste simplement cachée.
+    }
+  }
+
+  void ouvrir() {
+    showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Actualités sécurité'),
+        content: SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              for (final a in liste)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(a['titre']!),
+                  subtitle: Text(a['date']!),
+                  trailing: const Icon(Icons.open_in_new),
+                  onTap: () => launchUrl(Uri.parse(a['lien']!)),
+                ),
+              const Text('Source : Centre canadien pour la cybersécurité',
+                  style: TextStyle(fontSize: 12)),
+            ]),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c), child: const Text('Fermer')),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (liste.isEmpty) return const SizedBox.shrink();
+    return Card(
+      color: const Color(0xFF7C2D12),
+      child: ListTile(
+        leading: const Icon(Icons.newspaper, color: Colors.white),
+        title: Text(liste.first['titre']!,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                color: Colors.white, fontWeight: FontWeight.bold)),
+        subtitle: Text(
+            liste.length > 1
+                ? 'Toucher pour voir les ${liste.length} nouvelles'
+                : 'Toucher pour en savoir plus',
+            style: const TextStyle(color: Colors.white70)),
+        onTap: ouvrir,
+      ),
+    );
+  }
 }
 
 // Message affiché sur cellulaire ou tablette, jusqu’à « J’ai compris ».
