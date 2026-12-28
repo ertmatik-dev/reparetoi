@@ -182,12 +182,16 @@ class Accueil extends StatelessWidget {
         const AlerteDemandes(),
         const MesMessages(),
         const AlerteSuivi(),
+        const AlerteSatisfaction(),
+        const AlerteRetours(),
         const AlerteAvis(),
         const SizedBox(height: 12),
         const InfosDuJour(),
         const Recherche(),
         const SizedBox(height: 12),
         const TuilesAccueil(),
+        const CompteurRegles(),
+        const Temoignages(),
         const AppuyerRepareToi(),
         const Commanditaires(),
       ]);
@@ -617,6 +621,10 @@ class Solutions extends StatelessWidget {
         FilledButton(
           onPressed: () async {
             await enregistrer(service, 'Réglé');
+            compterRegle();
+            if (context.mounted) {
+              await proposerPartage(context, messageRegle(service));
+            }
             if (context.mounted) {
               Navigator.popUntil(context, (r) => r.isFirst);
             }
@@ -1453,6 +1461,7 @@ const texteConfidentialite = Text('POLITIQUE DE CONFIDENTIALITÉ\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
             'Invitations et crédits : si tu t’inscris avec un lien d’invitation, nous notons quel compte t’a invité. La personne qui t’a invité voit son nombre de crédits et d’invitations, et peut recevoir un bonus si tu utilises un service de technicien dans tes 30 premiers jours.\n\n'
+            'Satisfaction et témoignages : ta note et tes commentaires sont lus par l’équipe. Un témoignage n’est affiché, avec le nom que tu indiques, que si tu l’acceptes. Nous comptons aussi les problèmes réglés, sans nom.\n\n'
             'Supprimer toi-même : dans « Mon compte », le bouton « Supprimer mon compte » efface ton profil, tes demandes, ton clavardage et ton dossier. Les copies de demandes reçues par courriel et les factures ne sont pas effacées par ce bouton.\n\n'
             'Tes droits : tu peux demander l’accès, la correction ou la suppression de tes renseignements à $courriel. Tu peux aussi porter plainte à la Commission d’accès à l’information du Québec.\n\n'
             'SÉCURITÉ\n\n'
@@ -1960,6 +1969,7 @@ class PanelAdmin extends StatelessWidget {
           Tuile('Ordinateurs des clients', Icons.computer,
               page: OrdisEquipe()),
           Tuile('Utilisateurs', Icons.people, page: Utilisateurs()),
+          Tuile('Satisfaction', Icons.star, page: RetoursClients()),
           Tuile('Gérer le contenu', Icons.edit_note, page: GererContenu()),
           Tuile('Crédits', Icons.toll, page: GererCredits()),
           Tuile('Inviter quelqu’un', Icons.person_add_alt_1,
@@ -3750,6 +3760,7 @@ class _MonDossierState extends State<MonDossier> {
             child: const Text('Changer mon mot de passe')),
         if (message.isNotEmpty) Card(child: ListTile(title: Text(message))),
         const Divider(height: 32),
+        const AlerteSatisfaction(),
         const CarteCredits(),
         const Divider(height: 32),
         const Text('Mes demandes',
@@ -5498,6 +5509,8 @@ class PanneauTech extends StatelessWidget {
         ...outilsTech(context),
         option(context, Icons.person_add_alt_1, 'Inviter quelqu’un',
             const InviterEquipe()),
+        option(context, Icons.star, 'Satisfaction des clients',
+            const RetoursClients()),
         const SizedBox(height: 12),
         FilledButton.tonal(
           onPressed: () => aller(context, const EspaceTech()),
@@ -6090,6 +6103,8 @@ class _SupprimerCompteState extends State<SupprimerCompte> {
         'dossier/$uid': null,
         'candidatures/$uid': null,
         'credits/$uid': null,
+        'retours/$uid': null,
+        'temoignages/$uid': null,
         'users/$uid': null,
       });
       await u.delete();
@@ -7364,4 +7379,500 @@ class _GererPrixState extends State<GererPrix> {
         FilledButton(
             onPressed: enregistrerPrix, child: const Text('Enregistrer')),
       ]);
+}
+
+// ---------- Partage, satisfaction et témoignages ----------
+const seuilCompteur = 50; // Le compteur s’affiche à partir de ce nombre.
+
+String messageRegle(String service) {
+  final quoi = switch (service) {
+    'Internet / Wi-Fi' => 'mon problème d’Internet',
+    'Imprimante' => 'mon problème d’imprimante',
+    'Ordinateur lent' => 'mon ordinateur lent',
+    'Virus / piratage' => 'mon problème de virus',
+    _ => 'mon problème informatique',
+  };
+  return 'J’ai réglé $quoi moi-même avec RépareToi !';
+}
+
+Future<void> compterRegle() async {
+  try {
+    await base('stats/regles').set(ServerValue.increment(1));
+  } catch (_) {}
+}
+
+// Rien n’est publié sans que la personne le fasse elle-même.
+Future<void> proposerPartage(BuildContext context, String message) async {
+  var lien = Uri.base.origin;
+  final uid = monUid();
+  if (uid != null && await estUnClient()) lien = '$lien/?invite=$uid';
+  if (!context.mounted) return;
+  final messages = ScaffoldMessenger.of(context);
+  final texte = '$message $lien';
+  await showDialog(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Bravo, c’est réglé ! 🎉'),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Veux-tu le partager ?'),
+          const SizedBox(height: 8),
+          SelectableText(texte),
+          const SizedBox(height: 8),
+          const Text(
+              'Pour Facebook : le message est copié, colle-le dans ta publication.',
+              style: TextStyle(fontSize: 12)),
+        ]),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Non merci')),
+        TextButton(
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: texte));
+            messages.showSnackBar(
+                const SnackBar(content: Text('Message copié ✔')));
+            if (c.mounted) Navigator.pop(c);
+          },
+          child: const Text('Copier le message'),
+        ),
+        FilledButton.icon(
+          icon: const Icon(Icons.facebook),
+          label: const Text('Facebook'),
+          onPressed: () async {
+            Clipboard.setData(ClipboardData(text: texte));
+            await launchUrl(
+                Uri.parse(
+                    'https://www.facebook.com/sharer/sharer.php?u=${Uri.encodeComponent(lien)}'),
+                mode: LaunchMode.externalApplication);
+            if (c.mounted) Navigator.pop(c);
+          },
+        ),
+      ],
+    ),
+  );
+}
+
+// Demande au client si l’intervention du technicien a réglé le problème.
+class AlerteSatisfaction extends StatelessWidget {
+  const AlerteSatisfaction({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, _) {
+        final uid = monUid();
+        if (uid == null) return const SizedBox.shrink();
+        return StreamBuilder(
+          key: ValueKey('demandes $uid'),
+          stream: base('demandes/$uid').onValue,
+          builder: (context, demandes) => StreamBuilder(
+            key: ValueKey('retours $uid'),
+            stream: base('retours/$uid').onValue,
+            builder: (context, retours) {
+              if (!demandes.hasData || !retours.hasData) {
+                return const SizedBox.shrink();
+              }
+              final limite = DateTime.now()
+                  .subtract(const Duration(days: 30))
+                  .millisecondsSinceEpoch;
+              for (final d in demandes.data!.snapshot.children) {
+                final fin = (d.child('dateFin').value as num?) ?? 0;
+                if (d.child('statut').value != 'Terminée' ||
+                    d.child('service').value == serviceAchat ||
+                    fin < limite) {
+                  continue;
+                }
+                final r = retours.data!.snapshot.child(d.key!);
+                // Déjà répondu, sauf si la demande a été reprise depuis.
+                if (r.exists &&
+                    fin <= ((r.child('date').value as num?) ?? 0)) {
+                  continue;
+                }
+                final service = '${d.child('service').value}';
+                return Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.star, size: 32),
+                    title: const Text('Ton problème est-il bien réglé ?'),
+                    subtitle: Text(service),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => aller(
+                        context, DonnerSatisfaction(uid, d.key!, service)),
+                  ),
+                );
+              }
+              return const SizedBox.shrink();
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+class DonnerSatisfaction extends StatefulWidget {
+  final String uid, demande, service;
+  const DonnerSatisfaction(this.uid, this.demande, this.service, {super.key});
+  @override
+  State<DonnerSatisfaction> createState() => _DonnerSatisfactionState();
+}
+
+class _DonnerSatisfactionState extends State<DonnerSatisfaction> {
+  final commentaire = TextEditingController();
+  final temoignage = TextEditingController();
+  final nom = TextEditingController();
+  bool? regle;
+  int etoiles = 0;
+  bool accord = false, envoi = false;
+  String erreur = '';
+
+  @override
+  void dispose() {
+    commentaire.dispose();
+    temoignage.dispose();
+    nom.dispose();
+    super.dispose();
+  }
+
+  Future<void> envoyer() async {
+    if (regle == null || etoiles == 0) {
+      setState(() => erreur = 'Réponds Oui ou Non et choisis des étoiles.');
+      return;
+    }
+    if (accord && regle! && nom.text.trim().isEmpty) {
+      setState(() => erreur = 'Écris le nom à afficher.');
+      return;
+    }
+    setState(() {
+      envoi = true;
+      erreur = '';
+    });
+    final publie = regle! && accord && temoignage.text.trim().isNotEmpty;
+    try {
+      await base('retours/${widget.uid}/${widget.demande}').set({
+        'regle': regle,
+        'etoiles': etoiles,
+        'commentaire': commentaire.text.trim(),
+        'temoignage': publie ? temoignage.text.trim() : '',
+        'nom': publie ? nom.text.trim() : '',
+        'accord': publie,
+        'service': widget.service,
+        'date': ServerValue.timestamp,
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          envoi = false;
+          erreur = 'La réponse n’a pas été envoyée. Réessaie.';
+        });
+      }
+      return;
+    }
+    if (!mounted) return;
+    if (regle!) {
+      await proposerPartage(context,
+          'Un technicien de RépareToi a réglé mon problème informatique !');
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Merci. L’équipe va faire un suivi avec toi.')));
+    }
+    if (mounted) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Satisfaction', [
+        Text('Demande : ${widget.service}'),
+        const Text('Ton problème est-il bien réglé ?',
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+        Wrap(spacing: 8, children: [
+          ChoiceChip(
+              label: const Text('Oui'),
+              selected: regle == true,
+              onSelected: (_) => setState(() => regle = true)),
+          ChoiceChip(
+              label: const Text('Non'),
+              selected: regle == false,
+              onSelected: (_) => setState(() => regle = false)),
+        ]),
+        const SizedBox(height: 12),
+        const Text('Ta note pour le service'),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          for (var i = 1; i <= 5; i++)
+            IconButton(
+              tooltip: '$i sur 5',
+              icon: Icon(i <= etoiles ? Icons.star : Icons.star_border,
+                  color: Colors.amber, size: 34),
+              onPressed: () => setState(() => etoiles = i),
+            ),
+        ]),
+        TextField(
+            controller: commentaire,
+            maxLength: 500,
+            maxLines: 3,
+            decoration: InputDecoration(
+                labelText: regle == false
+                    ? 'Qu’est-ce qui ne va pas ?'
+                    : 'Commentaire pour l’équipe (privé, facultatif)')),
+        if (regle == true) ...[
+          TextField(
+              controller: temoignage,
+              maxLength: 200,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                  labelText: 'Témoignage public (facultatif)')),
+          TextField(
+              controller: nom,
+              maxLength: 50,
+              decoration: const InputDecoration(
+                  labelText: 'Nom à afficher (ex. Marie, Victoriaville)')),
+          CheckboxListTile(
+              value: accord,
+              onChanged: (v) => setState(() => accord = v ?? false),
+              title: const Text(
+                  'J’accepte que ce témoignage et ce nom soient affichés sur le site.')),
+        ],
+        if (erreur.isNotEmpty)
+          Text(erreur, style: const TextStyle(color: Colors.orangeAccent)),
+        FilledButton(
+            onPressed: envoi ? null : envoyer, child: const Text('Envoyer')),
+      ]);
+}
+
+// Équipe : avertit quand un client dit que le problème n’est pas réglé.
+class AlerteRetours extends StatelessWidget {
+  const AlerteRetours({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, _) {
+        final uid = monUid();
+        if (uid == null) return const SizedBox.shrink();
+        return FutureBuilder(
+          key: ValueKey('equipe $uid'),
+          future: estEquipe(),
+          builder: (context, e) {
+            if (e.data != true) return const SizedBox.shrink();
+            return StreamBuilder(
+              stream: base('retours').onValue,
+              builder: (context, snap) {
+                if (!snap.hasData) return const SizedBox.shrink();
+                var n = 0;
+                for (final c in snap.data!.snapshot.children) {
+                  n += c.children
+                      .where((r) =>
+                          r.child('regle').value == false &&
+                          r.child('traite').value != true)
+                      .length;
+                }
+                if (n == 0) return const SizedBox.shrink();
+                return Card(
+                  child: ListTile(
+                    leading: Badge(
+                        label: Text('$n'),
+                        child: const Icon(Icons.warning_amber, size: 32)),
+                    title: const Text('Problème non réglé : faire un suivi'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => aller(context, const RetoursClients()),
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class RetoursClients extends StatefulWidget {
+  const RetoursClients({super.key});
+  @override
+  State<RetoursClients> createState() => _RetoursClientsState();
+}
+
+class _RetoursClientsState extends State<RetoursClients> {
+  late final flux = base('retours').onValue;
+  late final publies = base('temoignages').onValue;
+  late final Future<bool> admin = base('admins/${monUid()}')
+      .get()
+      .then((v) => v.value == true, onError: (_) => false);
+
+  Future<void> faire(Future<void> Function() action) async {
+    final messages = ScaffoldMessenger.of(context);
+    try {
+      await action();
+    } catch (_) {
+      messages.showSnackBar(
+          const SnackBar(content: Text('Action impossible. Réessaie.')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Satisfaction des clients', [
+        FutureBuilder(
+          future: admin,
+          builder: (context, a) => StreamBuilder(
+            stream: publies,
+            builder: (context, pub) => StreamBuilder(
+              stream: flux,
+              builder: (context, snap) {
+                if (snap.hasError) return const Text('Accès refusé.');
+                if (!snap.hasData) return const LinearProgressIndicator();
+                final liste = [
+                  for (final c in snap.data!.snapshot.children)
+                    for (final r in c.children) (c.key!, r),
+                ];
+                if (liste.isEmpty) {
+                  return const Text('Aucune réponse pour le moment.');
+                }
+                num date(DataSnapshot r) =>
+                    (r.child('date').value as num?) ?? 0;
+                liste.sort((x, y) => date(y.$2).compareTo(date(x.$2)));
+                final total = liste.fold<num>(
+                    0, (t, x) => t + ((x.$2.child('etoiles').value as num?) ?? 0));
+                return Column(children: [
+                  Text(
+                      'Moyenne : ${(total / liste.length).toStringAsFixed(1)} sur 5 (${liste.length} réponses)',
+                      style: const TextStyle(
+                          fontSize: 18, fontWeight: FontWeight.bold)),
+                  for (final (uid, r) in liste)
+                    carte(
+                        uid,
+                        r,
+                        a.data == true,
+                        pub.data?.snapshot.child('$uid/${r.key}').exists ??
+                            false),
+                ]);
+              },
+            ),
+          ),
+        ),
+      ]);
+
+  Widget carte(String uid, DataSnapshot r, bool estAdmin, bool affiche) {
+    final regle = r.child('regle').value == true;
+    final traite = r.child('traite').value == true;
+    final etoiles = (r.child('etoiles').value as num?)?.toInt() ?? 0;
+    final commentaire = '${r.child('commentaire').value ?? ''}';
+    final temoignage = '${r.child('temoignage').value ?? ''}';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(
+              '${r.child('service').value} : ${'★' * etoiles}${'☆' * (5 - etoiles)}'),
+          Text(
+              regle
+                  ? 'Problème réglé'
+                  : traite
+                      ? 'Non réglé (suivi fait)'
+                      : 'NON RÉGLÉ',
+              style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: regle || traite ? null : Colors.orangeAccent)),
+          if (commentaire.isNotEmpty) Text(commentaire),
+          if (temoignage.isNotEmpty)
+            Text('Témoignage : « $temoignage » (${r.child('nom').value})'),
+          Wrap(spacing: 8, children: [
+            TextButton(
+                onPressed: () => aller(context, DossierClient(uid)),
+                child: const Text('Voir le client')),
+            if (!regle && !traite) ...[
+              FilledButton.tonal(
+                onPressed: () => faire(() async {
+                  await base('demandes/$uid/${r.key}')
+                      .update({'statut': 'En cours'});
+                  await r.ref.update({'traite': true});
+                }),
+                child: const Text('Rouvrir la demande'),
+              ),
+              TextButton(
+                onPressed: () =>
+                    faire(() => r.ref.update({'traite': true})),
+                child: const Text('Suivi fait'),
+              ),
+            ],
+            if (estAdmin && r.child('accord').value == true)
+              FilledButton(
+                onPressed: () => faire(() {
+                  final cible = base('temoignages/$uid/${r.key}');
+                  return affiche
+                      ? cible.remove()
+                      : cible.set({
+                          'texte': temoignage,
+                          'nom': '${r.child('nom').value}',
+                          'date': r.child('date').value,
+                        });
+                }),
+                child: Text(affiche
+                    ? 'Retirer de l’accueil'
+                    : 'Afficher à l’accueil'),
+              ),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+class CompteurRegles extends StatelessWidget {
+  const CompteurRegles({super.key});
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: base('stats/regles').onValue,
+      builder: (context, snap) {
+        final n = (snap.data?.snapshot.value as num?)?.toInt() ?? 0;
+        if (n < seuilCompteur) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: Text('$n problèmes réglés avec RépareToi 🎉',
+              textAlign: TextAlign.center,
+              style:
+                  const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        );
+      },
+    );
+  }
+}
+
+// Les trois plus récents témoignages approuvés par l’admin.
+class Temoignages extends StatelessWidget {
+  const Temoignages({super.key});
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: base('temoignages').onValue,
+      builder: (context, snap) {
+        if (!snap.hasData) return const SizedBox.shrink();
+        final liste = [
+          for (final c in snap.data!.snapshot.children) ...c.children,
+        ];
+        if (liste.isEmpty) return const SizedBox.shrink();
+        num date(DataSnapshot r) => (r.child('date').value as num?) ?? 0;
+        liste.sort((a, b) => date(b).compareTo(date(a)));
+        return Column(children: [
+          const SizedBox(height: 16),
+          const Text('Ils ont été aidés',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          for (final t in liste.take(3))
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.format_quote),
+                title: Text('${t.child('texte').value}'),
+                subtitle: Text('${t.child('nom').value}'),
+              ),
+            ),
+        ]);
+      },
+    );
+  }
 }
