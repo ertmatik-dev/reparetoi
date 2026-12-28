@@ -5,6 +5,8 @@ import 'dart:math';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -59,9 +61,12 @@ class App extends StatelessWidget {
   const App({super.key});
   @override
   Widget build(BuildContext context) => MaterialApp(
-        builder: (context, child) => ValueListenableBuilder<bool>(
-          valueListenable: bloque,
-          builder: (context, b, _) => b ? const EcranBloque() : child!,
+        builder: (context, child) => MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.3,
+          child: ValueListenableBuilder<bool>(
+            valueListenable: bloque,
+            builder: (context, b, _) => b ? const EcranBloque() : child!,
+          ),
         ),
         title: 'RépareToi',
         debugShowCheckedModeBanner: false,
@@ -164,6 +169,7 @@ class Accueil extends StatelessWidget {
             ],
           ),
         ),
+        const AvisCellulaire(),
         const Bonjour(),
         const BandeauAnnonce(),
         const BoutonsCompte(),
@@ -188,13 +194,16 @@ class Accueil extends StatelessWidget {
       ]);
 }
 
-Widget grille(List<Widget> tuiles) => GridView.extent(
-      maxCrossAxisExtent: 220,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 16,
-      crossAxisSpacing: 16,
-      children: tuiles,
+Widget grille(List<Widget> tuiles) => LayoutBuilder(
+      builder: (context, place) => GridView.extent(
+        maxCrossAxisExtent: place.maxWidth < 280 ? 280 : 220,
+        childAspectRatio: place.maxWidth < 280 ? 1.6 : 1,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 16,
+        crossAxisSpacing: 16,
+        children: tuiles,
+      ),
     );
 
 const groupes = <String, List<Tuile>>{
@@ -1495,12 +1504,18 @@ class BandeauTech extends StatelessWidget {
           title: Text(dispo
               ? 'Technicien disponible'
               : 'Laisse ta demande, nous répondrons plus tard'),
-          trailing: dispo
+          subtitle: dispo
               ? null
-              : FilledButton.tonal(
-                  onPressed: () => aller(
-                      context, const Formulaire('Question générale')),
-                  child: const Text('Créer ma demande'),
+              : Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: FilledButton.tonal(
+                      onPressed: () => aller(
+                          context, const Formulaire('Question générale')),
+                      child: const Text('Créer ma demande'),
+                    ),
+                  ),
                 ),
         );
       },
@@ -5764,4 +5779,57 @@ class _GererCommanditairesState extends State<GererCommanditaires> {
                   ),
                 )),
       ]);
+}
+
+// Message affiché sur cellulaire ou tablette, jusqu’à « J’ai compris ».
+class AvisCellulaire extends StatefulWidget {
+  const AvisCellulaire({super.key});
+  @override
+  State<AvisCellulaire> createState() => _AvisCellulaireState();
+}
+
+class _AvisCellulaireState extends State<AvisCellulaire> {
+  static const cle = 'avis_cellulaire_lu';
+  bool visible = false;
+
+  bool get mobile =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+
+  @override
+  void initState() {
+    super.initState();
+    if (mobile) verifier();
+  }
+
+  Future<void> verifier() async {
+    var lu = false;
+    try {
+      lu = (await SharedPreferences.getInstance()).getBool(cle) ?? false;
+    } catch (_) {}
+    if (mounted && !lu) setState(() => visible = true);
+  }
+
+  Future<void> fermer() async {
+    setState(() => visible = false);
+    try {
+      await (await SharedPreferences.getInstance()).setBool(cle, true);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!visible) return const SizedBox.shrink();
+    return Card(
+      child: ListTile(
+        leading: const Icon(Icons.smartphone),
+        title: const Text(
+            'Tu utilises un appareil mobile : l’affichage peut varier selon l’appareil.'),
+        subtitle: Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+                onPressed: fermer, child: const Text('J’ai compris'))),
+      ),
+    );
+  }
 }
