@@ -1234,6 +1234,25 @@ class MonOrdi extends StatefulWidget {
 class _MonOrdiState extends State<MonOrdi> {
   String code = '', message = '';
 
+  @override
+  void initState() {
+    super.initState();
+    noterClient();
+  }
+
+  // Nom et courriel visibles par l'équipe à côté des specs.
+  Future<void> noterClient() async {
+    final uid = monUid();
+    if (uid == null) return;
+    try {
+      final p = await base('users/$uid').get();
+      await base('dossier/$uid/profil').set({
+        'nom': '${p.child('nom').value ?? ''}',
+        'courriel': FirebaseAuth.instance.currentUser?.email ?? '',
+      });
+    } catch (_) {}
+  }
+
   Future<void> copierCode() async {
     // Sans caractères ambigus (0, O, 1, I).
     const lettres = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -1823,6 +1842,8 @@ class PanelAdmin extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Page('Panneau admin', [
         option(context, Icons.people, 'Utilisateurs', const Utilisateurs()),
+        option(context, Icons.computer, 'Ordinateurs des clients',
+            const OrdisEquipe()),
         option(context, Icons.event, 'Rendez-vous des clients',
             const RendezVousEquipe()),
         option(context, Icons.campaign, 'Bannière « À savoir »',
@@ -4299,7 +4320,7 @@ class Donnees extends StatelessWidget {
 }
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
-const nouveautes = <String>{'C’est quoi mon ordi ?'};
+const nouveautes = <String>{'Ordinateurs des clients'};
 
 class Nouveau extends StatelessWidget {
   const Nouveau({super.key});
@@ -5202,6 +5223,8 @@ List<Widget> outilsTech(BuildContext context) => [
                       const ListeTech('corriges')),
                   option(context, Icons.event, 'Rendez-vous des clients',
                       const RendezVousEquipe()),
+                  option(context, Icons.computer, 'Ordinateurs des clients',
+                      const OrdisEquipe()),
                   option(context, Icons.post_add, 'Ajouter dans Apprendre',
                       const Conseils()),
     ];
@@ -5269,4 +5292,56 @@ class AccesEquipe extends StatelessWidget {
       },
     );
   }
+}
+
+class OrdisEquipe extends StatefulWidget {
+  const OrdisEquipe({super.key});
+  @override
+  State<OrdisEquipe> createState() => _OrdisEquipeState();
+}
+
+class _OrdisEquipeState extends State<OrdisEquipe> {
+  String recherche = '';
+  late final flux = base('dossier').onValue;
+
+  @override
+  Widget build(BuildContext context) => Page('Ordinateurs des clients', [
+        TextField(
+            decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                labelText: 'Nom, courriel ou modèle'),
+            onChanged: (v) => setState(() => recherche = v.toLowerCase())),
+        StreamBuilder(
+          stream: flux,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Accès refusé.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final cartes = <Widget>[];
+            for (final c in snap.data!.snapshot.children) {
+              final ordis = c.child('ordis').children.toList();
+              if (ordis.isEmpty) continue;
+              final nom = valeur(c.child('profil'), 'nom');
+              final courrielClient = valeur(c.child('profil'), 'courriel');
+              final modeles =
+                  ordis.map((d) => valeur(d, 'ordinateur')).join(', ');
+              if (!'$nom $courrielClient $modeles'
+                  .toLowerCase()
+                  .contains(recherche)) {
+                continue;
+              }
+              cartes.add(Card(
+                child: ListTile(
+                  leading: const Icon(Icons.computer),
+                  title: Text(nom.isEmpty ? 'Client (nom inconnu)' : nom),
+                  subtitle: Text('$courrielClient\n$modeles'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => aller(context, DossierClient(c.key!)),
+                ),
+              ));
+            }
+            if (cartes.isEmpty) return const Text('Aucun ordinateur trouvé.');
+            return Column(children: cartes);
+          },
+        ),
+      ]);
 }
