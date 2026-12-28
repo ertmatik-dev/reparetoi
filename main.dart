@@ -247,13 +247,10 @@ ThemeData theme(Style s) {
 }
 
 class BoutonStyle extends StatelessWidget {
-  const BoutonStyle({super.key});
+  final bool compact;
+  const BoutonStyle({this.compact = false, super.key});
 
-  @override
-  Widget build(BuildContext context) => TextButton.icon(
-        icon: const Icon(Icons.palette),
-        label: const Text('Changer le style'),
-        onPressed: () => showModalBottomSheet<void>(
+  void choisir(BuildContext context) => showModalBottomSheet<void>(
           context: context,
           builder: (c) => SafeArea(
             child: SingleChildScrollView(
@@ -275,16 +272,78 @@ class BoutonStyle extends StatelessWidget {
               ]),
             ),
           ),
-        ),
-      );
+        );
+
+  @override
+  Widget build(BuildContext context) => compact
+      ? IconButton(
+          tooltip: 'Changer le style',
+          icon: const Icon(Icons.palette),
+          onPressed: () => choisir(context))
+      : TextButton.icon(
+          icon: const Icon(Icons.palette),
+          label: const Text('Changer le style'),
+          onPressed: () => choisir(context));
 }
 
 class Page extends StatelessWidget {
   final String titre;
   final List<Widget> enfants;
   const Page(this.titre, this.enfants, {super.key});
+
+  // Ordinateur : présentation d’un site web.
+  Widget grandEcran(BuildContext context) {
+    final accueil = titre == 'RépareToi';
+    return Scaffold(
+      appBar: const EnTeteWeb(),
+      floatingActionButton:
+          titre == 'Messagerie' ? null : const BoutonChat(),
+      body: ListView(children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: accueil ? 1140 : 900),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 24, 24, 48),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!accueil) ...[
+                      Text(titre,
+                          style: const TextStyle(
+                              fontSize: 30, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 16),
+                    ],
+                    ...enfants,
+                    if (accueil ||
+                        pagePour(ModalRoute.of(context)?.settings.name) !=
+                            null) ...[
+                      const SizedBox(height: 16),
+                      const BoutonPartager(),
+                    ],
+                    if (Navigator.canPop(context)) ...[
+                      const SizedBox(height: 24),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.arrow_back),
+                          label: const Text('Retour'),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                      ),
+                    ],
+                  ]),
+            ),
+          ),
+        ),
+        const PiedWeb(),
+      ]),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => ordinateur(context)
+      ? grandEcran(context)
+      : Scaffold(
         appBar: AppBar(
             title: titre == 'RépareToi'
                 ? FittedBox(
@@ -431,7 +490,9 @@ class BoutonAccueil extends StatelessWidget {
 class Accueil extends StatelessWidget {
   const Accueil({super.key});
   @override
-  Widget build(BuildContext context) => Page('RépareToi', [
+  Widget build(BuildContext context) => ordinateur(context)
+      ? const AccueilWeb()
+      : Page('RépareToi', [
         Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
           const BoutonStyle(),
           PopupMenuButton<String>(
@@ -10622,5 +10683,229 @@ class _FichesAdminState extends State<FichesAdmin> {
             ]);
           },
         ),
+      ]);
+}
+
+// ---------- Présentation « site web » sur ordinateur ----------
+bool ordinateur(BuildContext context) =>
+    defaultTargetPlatform != TargetPlatform.android &&
+    defaultTargetPlatform != TargetPlatform.iOS &&
+    MediaQuery.sizeOf(context).width >= 900;
+
+// Depuis le menu : on repart de l’accueil, puis on ouvre la page.
+void allerMenu(BuildContext context, Widget page) {
+  final nav = Navigator.of(context);
+  nav.popUntil((r) => r.isFirst);
+  nav.push(routePour(adresseDe(page), page));
+}
+
+class EnTeteWeb extends StatelessWidget implements PreferredSizeWidget {
+  const EnTeteWeb({super.key});
+
+  @override
+  Size get preferredSize => const Size.fromHeight(116);
+
+  Widget lien(BuildContext context, String titre, Widget page) => TextButton(
+      onPressed: () => allerMenu(context, page), child: Text(titre));
+
+  @override
+  Widget build(BuildContext context) {
+    void accueil() => Navigator.of(context).popUntil((r) => r.isFirst);
+    return Material(
+      color: Theme.of(context).cardTheme.color,
+      elevation: 2,
+      child: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1140),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Column(children: [
+                SizedBox(
+                  height: 48,
+                  child: Row(children: [
+                    InkWell(
+                      onTap: accueil,
+                      child: Row(children: [
+                        Image.memory(base64Decode(logoPng),
+                            width: 40,
+                            height: 40,
+                            filterQuality: FilterQuality.medium),
+                        const SizedBox(width: 10),
+                        Text.rich(TextSpan(
+                            style: const TextStyle(
+                                fontSize: 24, fontWeight: FontWeight.w800),
+                            children: [
+                              const TextSpan(text: 'Répare'),
+                              TextSpan(
+                                  text: 'Toi',
+                                  style: TextStyle(
+                                      color: styleActuel().accent)),
+                            ])),
+                        if (MediaQuery.sizeOf(context).width >= 1100) ...[
+                          const SizedBox(width: 8),
+                          const Text('Version $version',
+                              style: TextStyle(fontSize: 11)),
+                        ],
+                      ]),
+                    ),
+                    const Spacer(),
+                    const AccesEquipe(),
+                    const PastilleCredits(),
+                    const BoutonStyle(compact: true),
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                        icon: const Icon(Icons.person),
+                        label: const Text('Mon compte'),
+                        onPressed: () => allerMenu(context, const Compte())),
+                  ]),
+                ),
+                const SizedBox(height: 4),
+                SizedBox(
+                  height: 44,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(children: [
+                        TextButton(
+                            onPressed: accueil, child: const Text('Accueil')),
+                        lien(context, 'J’ai un problème',
+                            const Groupe('J’ai un problème')),
+                        lien(context, 'Outils', const Groupe('Outils')),
+                        lien(context, 'Apprendre', const Groupe('Apprendre')),
+                        lien(context, 'Protéger vos données', const Donnees()),
+                        lien(context, 'Demander une solution',
+                            const DemanderSolution()),
+                        lien(context, 'Nos techniciens',
+                            const NosTechniciens()),
+                        lien(context, 'Nous joindre', const Joindre()),
+                      ]),
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class PiedWeb extends StatelessWidget {
+  const PiedWeb({super.key});
+
+  Widget colonne(
+          BuildContext context, String titre, List<(String, Widget)> liens) =>
+      SizedBox(
+        width: 240,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(titre, style: const TextStyle(fontWeight: FontWeight.bold)),
+          for (final (nom, page) in liens)
+            TextButton(
+                onPressed: () => allerMenu(context, page), child: Text(nom)),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: Theme.of(context).cardTheme.color,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 32, 24, 32),
+          child: Column(children: [
+            Wrap(
+                spacing: 40,
+                runSpacing: 24,
+                alignment: WrapAlignment.center,
+                children: [
+                  colonne(context, 'Explorer', const [
+                    ('J’ai un problème', Groupe('J’ai un problème')),
+                    ('Outils', Groupe('Outils')),
+                    ('Apprendre', Groupe('Apprendre')),
+                    ('Nos techniciens', NosTechniciens()),
+                  ]),
+                  colonne(context, 'RépareToi', const [
+                    ('Qui sommes-nous ?', QuiSommesNous()),
+                    ('Nous joindre', Joindre()),
+                    ('Devenir commanditaire', ProposerCommandite()),
+                  ]),
+                  colonne(context, 'Informations', const [
+                    ('Confidentialité', Confidentialite()),
+                    ('Donner mon avis', DonnerAvis()),
+                    ('Proposer du contenu', ProposerContenu()),
+                  ]),
+                ]),
+            const SizedBox(height: 24),
+            const Text(
+                'RépareToi · Une production RSL Informatique · © 2026 Tous droits réservés · Version $version',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12)),
+          ]),
+        ),
+      );
+}
+
+class AccueilWeb extends StatelessWidget {
+  const AccueilWeb({super.key});
+
+  @override
+  Widget build(BuildContext context) => Page('RépareToi', [
+        const Bonjour(),
+        const BandeauAnnonce(),
+        const AlerteDemandes(),
+        const MesMessages(),
+        const AlerteSuivi(),
+        const AlerteFactures(),
+        const AlerteSatisfaction(),
+        const AlerteRetours(),
+        const AlerteAvis(),
+        const SizedBox(height: 16),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            flex: 3,
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Un problème informatique ? Répare-le toi-même.',
+                      style: TextStyle(
+                          fontSize: 40,
+                          height: 1.15,
+                          fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 12),
+                  const Text(
+                      'Des solutions simples, étape par étape. Et un technicien quand ça se complique.',
+                      style: TextStyle(fontSize: 18)),
+                  const SizedBox(height: 20),
+                  const Recherche(),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                      icon: const Icon(Icons.build),
+                      label: const Text('J’ai un problème'),
+                      onPressed: () => aller(
+                          context, const Groupe('J’ai un problème'))),
+                ]),
+          ),
+          const SizedBox(width: 40),
+          const Expanded(
+              flex: 2,
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    BoutonsCompte(),
+                    SizedBox(height: 12),
+                    BandeauTech(),
+                  ])),
+        ]),
+        const SizedBox(height: 32),
+        const TuilesAccueil(),
+        const SizedBox(height: 24),
+        SelonMembre((membre) =>
+            membre ? const EtatReseaux() : const SizedBox.shrink()),
+        const InfosDuJour(),
+        const CompteurRegles(),
+        const Temoignages(),
+        const AppuyerRepareToi(),
+        const Commanditaires(),
       ]);
 }
