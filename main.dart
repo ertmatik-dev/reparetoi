@@ -176,7 +176,8 @@ class Accueil extends StatelessWidget {
         const Bonjour(),
         const BandeauAnnonce(),
         const BoutonsCompte(),
-        const EtatReseaux(),
+        SelonMembre((membre) =>
+            membre ? const EtatReseaux() : const SizedBox.shrink()),
         const BandeauTech(),
         const AlerteDemandes(),
         const MesMessages(),
@@ -186,13 +187,7 @@ class Accueil extends StatelessWidget {
         const InfosDuJour(),
         const Recherche(),
         const SizedBox(height: 12),
-        grille(const [
-          Tuile('J’ai un problème', Icons.build),
-          Tuile('Outils', Icons.handyman),
-          Tuile('Apprendre', Icons.lightbulb),
-          Tuile('Demander de l’aide', Icons.support_agent),
-          Tuile('Protéger vos données', Icons.shield),
-        ]),
+        const TuilesAccueil(),
         const AppuyerRepareToi(),
         const Commanditaires(),
       ]);
@@ -756,7 +751,8 @@ class _FormulaireState extends State<Formulaire> {
       );
 
   @override
-  Widget build(BuildContext context) => Page(
+  Widget build(BuildContext context) => Membres(
+      () => Page(
       'Demander de l’aide',
       envoye
           ? [
@@ -836,7 +832,7 @@ class _FormulaireState extends State<Formulaire> {
                 onPressed: enCours ? null : envoyer,
                 child: Text(enCours ? 'Envoi…' : 'Envoyer ma demande'),
               ),
-            ]);
+            ]));
 }
 
 class Cartouche extends StatefulWidget {
@@ -2921,7 +2917,8 @@ class Contact extends StatelessWidget {
   final String service;
   const Contact(this.service, {super.key});
   @override
-  Widget build(BuildContext context) => Page('Demander de l’aide', [
+  Widget build(BuildContext context) => Membres(
+      () => Page('Demander de l’aide', [
         option(context, Icons.edit_note, 'Remplir une demande',
             Formulaire(service)),
         if (firebaseOk)
@@ -2952,7 +2949,7 @@ class Contact extends StatelessWidget {
                 mode: LaunchMode.externalApplication),
           ),
         ),
-      ]);
+      ]));
 }
 
 class Clavardage extends StatefulWidget {
@@ -4534,7 +4531,8 @@ class Donnees extends StatelessWidget {
   ];
 
   @override
-  Widget build(BuildContext context) => Page('Protéger vos données', [
+  Widget build(BuildContext context) => Membres(
+      () => Page('Protéger vos données', [
         for (final f in fiches)
           Card(
             child: ExpansionTile(
@@ -4548,7 +4546,7 @@ class Donnees extends StatelessWidget {
         option(context, Icons.support_agent,
             'Besoin d’aide pour tes sauvegardes ?',
             const Contact('Sauvegarde de données')),
-      ]);
+      ]));
 }
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
@@ -4816,7 +4814,8 @@ class Reseaux extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Page('État des réseaux', [
+  Widget build(BuildContext context) => Membres(
+      () => Page('État des réseaux', [
         const Text(
             'Ces informations sont inscrites par l’équipe RépareToi. Ce n’est pas un état officiel des compagnies.',
             textAlign: TextAlign.center),
@@ -4865,7 +4864,7 @@ class Reseaux extends StatelessWidget {
           label: const Text('Vérifier les signalements sur Downdetector'),
           onPressed: () => launchUrl(Uri.parse('https://downdetector.ca/')),
         ),
-      ]);
+      ]));
 }
 
 // ───────────── Espace client ─────────────
@@ -6762,4 +6761,72 @@ class AppuyerRepareToi extends StatelessWidget {
           ),
         ),
       );
+}
+
+// Membre = personne connectée avec un compte (pas un visiteur anonyme).
+bool estMembre() =>
+    !firebaseOk ||
+    (FirebaseAuth.instance.currentUser != null &&
+        !FirebaseAuth.instance.currentUser!.isAnonymous);
+
+class SelonMembre extends StatelessWidget {
+  final Widget Function(bool membre) construire;
+  const SelonMembre(this.construire, {super.key});
+  @override
+  Widget build(BuildContext context) => firebaseOk
+      ? StreamBuilder(
+          stream: FirebaseAuth.instance.authStateChanges(),
+          builder: (context, _) => construire(estMembre()),
+        )
+      : construire(true);
+}
+
+class TuilesAccueil extends StatelessWidget {
+  const TuilesAccueil({super.key});
+  @override
+  Widget build(BuildContext context) => SelonMembre((membre) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            grille([
+              const Tuile('J’ai un problème', Icons.build),
+              const Tuile('Outils', Icons.handyman),
+              const Tuile('Apprendre', Icons.lightbulb),
+              if (membre) ...const [
+                Tuile('Demander de l’aide', Icons.support_agent),
+                Tuile('Protéger vos données', Icons.shield),
+              ],
+            ]),
+            if (!membre) ...[
+              const SizedBox(height: 12),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.lock_open),
+                  title: const Text(
+                      'Pour avoir plus d’options et d’information, inscris-toi gratuitement.'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => aller(context, const Compte()),
+                ),
+              ),
+            ],
+          ]));
+}
+
+class Membres extends StatelessWidget {
+  final Widget Function() page;
+  const Membres(this.page, {super.key});
+  @override
+  Widget build(BuildContext context) => SelonMembre((membre) => membre
+      ? page()
+      : Page('Réservé aux membres', [
+          const Icon(Icons.lock, size: 64),
+          const SizedBox(height: 12),
+          const Text(
+              'Cette option est offerte aux personnes inscrites. '
+              'La création d’un compte est gratuite.',
+              textAlign: TextAlign.center),
+          const SizedBox(height: 16),
+          FilledButton(
+              onPressed: () => aller(context, const Compte()),
+              child: const Text('Me connecter ou créer un compte')),
+        ]));
 }
