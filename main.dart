@@ -5539,6 +5539,7 @@ class _GererCommanditairesState extends State<GererCommanditaires> {
   final nom = TextEditingController();
   final lien = TextEditingController();
   Uint8List? image;
+  String? cle; // commanditaire en cours de modification
   String message = '';
   bool enCours = false;
 
@@ -5547,6 +5548,47 @@ class _GererCommanditairesState extends State<GererCommanditaires> {
     nom.dispose();
     lien.dispose();
     super.dispose();
+  }
+
+  void vider() {
+    cle = null;
+    image = null;
+    nom.clear();
+    lien.clear();
+  }
+
+  void modifier(DataSnapshot d) {
+    setState(() {
+      cle = d.key;
+      nom.text = valeur(d, 'nom');
+      lien.text = valeur(d, 'lien');
+      try {
+        image = base64Decode(valeur(d, 'logo'));
+      } catch (_) {
+        image = null;
+      }
+      message = 'Modification de « ${nom.text} » : voir le formulaire en haut.';
+    });
+  }
+
+  Future<void> supprimer(DataSnapshot d) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Supprimer « ${valeur(d, 'nom')} » ?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Supprimer')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await tenter(context, () => d.ref.remove());
+    if (mounted && cle == d.key) setState(vider);
   }
 
   Future<void> choisir() async {
@@ -5585,17 +5627,22 @@ class _GererCommanditairesState extends State<GererCommanditaires> {
     }
     setState(() => enCours = true);
     try {
-      await base('sponsors').push().set({
+      final donnees = {
         'nom': nom.text.trim(),
         'lien': url,
         'logo': base64Encode(image!),
-      });
-      nom.clear();
-      lien.clear();
-      image = null;
-      message = 'Commanditaire ajouté ✔';
+      };
+      final modification = cle != null;
+      await (modification
+              ? base('sponsors/$cle')
+              : base('sponsors').push())
+          .set(donnees);
+      vider();
+      message = modification
+          ? 'Modifications enregistrées ✔'
+          : 'Commanditaire ajouté ✔';
     } catch (e) {
-      message = 'L’ajout a échoué. Vérifie les règles Firebase. ($e)';
+      message = 'L’enregistrement a échoué. Vérifie les règles Firebase. ($e)';
     }
     if (mounted) setState(() => enCours = false);
   }
@@ -5615,7 +5662,7 @@ class _GererCommanditairesState extends State<GererCommanditaires> {
         const SizedBox(height: 12),
         OutlinedButton.icon(
             icon: const Icon(Icons.image),
-            label: const Text('Choisir le logo'),
+            label: Text(cle == null ? 'Choisir le logo' : 'Changer le logo'),
             onPressed: choisir),
         if (image != null)
           Padding(
@@ -5623,7 +5670,15 @@ class _GererCommanditairesState extends State<GererCommanditaires> {
               child: Image.memory(image!, height: 90)),
         FilledButton(
             onPressed: enCours ? null : ajouter,
-            child: const Text('Ajouter')),
+            child: Text(
+                cle == null ? 'Ajouter' : 'Enregistrer les modifications')),
+        if (cle != null)
+          TextButton(
+              onPressed: () => setState(() {
+                    vider();
+                    message = '';
+                  }),
+              child: const Text('Annuler la modification')),
         if (message.isNotEmpty) Text(message, textAlign: TextAlign.center),
         const Divider(height: 32),
         elements(
@@ -5638,11 +5693,16 @@ class _GererCommanditairesState extends State<GererCommanditaires> {
                         child: logoCommanditaire(d)),
                     title: Text(valeur(d, 'nom')),
                     subtitle: Text(valeur(d, 'lien')),
-                    trailing: IconButton(
-                        tooltip: 'Retirer',
-                        icon: const Icon(Icons.delete),
-                        onPressed: () =>
-                            tenter(context, () => d.ref.remove())),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      IconButton(
+                          tooltip: 'Modifier',
+                          icon: const Icon(Icons.edit),
+                          onPressed: () => modifier(d)),
+                      IconButton(
+                          tooltip: 'Supprimer',
+                          icon: const Icon(Icons.delete),
+                          onPressed: () => supprimer(d)),
+                    ]),
                   ),
                 )),
       ]);
