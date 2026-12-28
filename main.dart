@@ -1973,6 +1973,7 @@ class PanelAdmin extends StatelessWidget {
   Widget build(BuildContext context) => Page('Panneau admin', [
         grille(const [
           Tuile('Tickets', Icons.confirmation_number, page: Tickets()),
+          Tuile('Facturation', Icons.request_quote, page: Facturation()),
           Tuile('Messagerie', Icons.chat, page: Conversations()),
           Tuile('Rendez-vous des clients', Icons.event,
               page: RendezVousEquipe()),
@@ -2672,6 +2673,28 @@ class _FicheTicketState extends State<FicheTicket> {
                     if (message.isNotEmpty)
                       Text(message, textAlign: TextAlign.center),
                     const SizedBox(height: 8),
+                    FutureBuilder(
+                        future: estAdmin(),
+                        builder: (context, admin) {
+                          if (admin.data != true) {
+                            return const SizedBox.shrink();
+                          }
+                          final numero = '${t?.child('facture').value ?? ''}';
+                          if (numero.isNotEmpty) {
+                            return Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Text('Facturé : $numero',
+                                    textAlign: TextAlign.center));
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: FilledButton.icon(
+                                icon: const Icon(Icons.request_quote),
+                                label: const Text('Facturer ce ticket'),
+                                onPressed: () => aller(context,
+                                    EditeurFacture(uid, ticket: cle))),
+                          );
+                        }),
                     FilledButton.icon(
                         icon: const Icon(Icons.save),
                         label: const Text('Envoyer la sauvegarde'),
@@ -2703,6 +2726,356 @@ class _FicheTicketState extends State<FicheTicket> {
             },
           ),
         ),
+      ]);
+}
+
+Future<bool> estAdmin() async {
+  final uid = monUid();
+  if (uid == null) return false;
+  try {
+    return (await base('admins/$uid').get()).value == true;
+  } catch (_) {
+    return false;
+  }
+}
+
+// Montants gardés en cents pour éviter les erreurs d’arrondi.
+int? enCents(String texte) {
+  final v = double.tryParse(
+      texte.replaceAll('\$', '').replaceAll(' ', '').replaceAll(',', '.'));
+  if (v == null || !v.isFinite || v < 0 || v > 1000000) return null;
+  return (v * 100).round();
+}
+
+String argent(int cents) =>
+    '${(cents / 100).toStringAsFixed(2).replaceAll('.', ',')} \$';
+
+class Facturation extends StatelessWidget {
+  const Facturation({super.key});
+
+  Future<void> changer(
+      BuildContext context, DataSnapshot f, String statut) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('${valeur(f, 'numero')} : marquer « $statut » ?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Confirmer')),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    await tenter(context, () async {
+      final copie =
+          'dossier/${valeur(f, 'client')}/documents/${f.key}';
+      final existe = (await base(copie).get()).exists;
+      await FirebaseDatabase.instance.ref().update({
+        'factures/${f.key}/statut': statut,
+        if (existe) '$copie/statut': statut,
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Facturation', [
+        option(context, Icons.settings, 'Réglages de facturation',
+            const ReglagesFacturation()),
+        StreamBuilder(
+          stream: base('factures').onValue,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Accès refusé.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final liste =
+                snap.data!.snapshot.children.toList().reversed.toList();
+            int total(String statut) => liste
+                .where((f) => valeur(f, 'statut') == statut)
+                .fold(
+                    0,
+                    (s, f) =>
+                        s + ((f.child('total').value as num?)?.toInt() ?? 0));
+            return Column(children: [
+              Card(
+                child: ListTile(
+                  title: Text('À recevoir : ${argent(total('À payer'))}'),
+                  subtitle: Text('Payé : ${argent(total('Payée'))}'),
+                ),
+              ),
+              if (liste.isEmpty)
+                const Text(
+                    'Aucune facture. Ouvre un ticket pour le facturer.'),
+              for (final f in liste)
+                Card(
+                  child: ExpansionTile(
+                    title: Text(
+                        '${valeur(f, 'numero')} · ${valeur(f, 'nom')}'),
+                    subtitle: Text(
+                        '${valeur(f, 'date')} · ${argent((f.child('total').value as num?)?.toInt() ?? 0)} · ${valeur(f, 'statut')}'),
+                    childrenPadding: const EdgeInsets.all(12),
+                    children: [
+                      SelectableText(valeur(f, 'texte')),
+                      Wrap(spacing: 8, children: [
+                        if (valeur(f, 'statut') == 'À payer') ...[
+                          FilledButton(
+                              onPressed: () => changer(context, f, 'Payée'),
+                              child: const Text('Payée')),
+                          OutlinedButton(
+                              onPressed: () => changer(context, f, 'Annulée'),
+                              child: const Text('Annuler la facture')),
+                        ],
+                        TextButton.icon(
+                            icon: const Icon(Icons.copy),
+                            label: const Text('Copier'),
+                            onPressed: () => Clipboard.setData(
+                                ClipboardData(text: valeur(f, 'texte')))),
+                      ]),
+                    ],
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]);
+}
+
+class ReglagesFacturation extends StatefulWidget {
+  const ReglagesFacturation({super.key});
+  @override
+  State<ReglagesFacturation> createState() => _ReglagesFacturationState();
+}
+
+class _ReglagesFacturationState extends State<ReglagesFacturation> {
+  static const champs = [
+    ('entreprise', 'Nom de l’entreprise'),
+    ('adresse', 'Adresse et téléphone'),
+    ('taux', 'Taux horaire (\$)'),
+    ('tps', 'Numéro de TPS (vide si non inscrit)'),
+    ('tvq', 'Numéro de TVQ (vide si non inscrit)'),
+    ('paiement', 'Comment payer'),
+  ];
+  final saisies = {for (final c in champs) c.$1: TextEditingController()};
+  String message = '';
+
+  @override
+  void initState() {
+    super.initState();
+    lire();
+  }
+
+  Future<void> lire() async {
+    try {
+      final r = await base('facturation').get();
+      for (final c in champs) {
+        saisies[c.$1]!.text = valeur(r, c.$1);
+      }
+    } catch (e) {
+      if (mounted) setState(() => message = 'Réglages non lus : $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in saisies.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Réglages de facturation', [
+        for (final c in champs)
+          TextField(
+              controller: saisies[c.$1],
+              maxLength: 200,
+              decoration: InputDecoration(labelText: c.$2)),
+        if (message.isNotEmpty) Text(message, textAlign: TextAlign.center),
+        FilledButton(
+            onPressed: () => tenter(context, () async {
+                  await base('facturation').set({
+                    for (final c in champs) c.$1: saisies[c.$1]!.text.trim()
+                  });
+                  if (mounted) setState(() => message = 'Enregistré ✔');
+                }),
+            child: const Text('Enregistrer')),
+      ]);
+}
+
+class EditeurFacture extends StatefulWidget {
+  final String uid;
+  final String? ticket;
+  const EditeurFacture(this.uid, {this.ticket, super.key});
+  @override
+  State<EditeurFacture> createState() => _EditeurFactureState();
+}
+
+class _EditeurFactureState extends State<EditeurFacture> {
+  final nom = TextEditingController();
+  final detail = TextEditingController();
+  final montant = TextEditingController();
+  DataSnapshot? reglages;
+  bool enCours = false, pret = false;
+  String message = '';
+
+  @override
+  void initState() {
+    super.initState();
+    preparer();
+  }
+
+  @override
+  void dispose() {
+    nom.dispose();
+    detail.dispose();
+    montant.dispose();
+    super.dispose();
+  }
+
+  Future<void> preparer() async {
+    try {
+      reglages = await base('facturation').get();
+      nom.text =
+          '${(await base('users/${widget.uid}/nom').get()).value ?? ''}';
+      final cle = widget.ticket;
+      if (cle != null) {
+        final d = await base('demandes/${widget.uid}/$cle').get();
+        final t = await base('tickets/${widget.uid}/$cle').get();
+        if (valeur(d, 'nom').isNotEmpty) nom.text = valeur(d, 'nom');
+        final minutes = minutesTicket(t);
+        final taux = enCents(valeur(reglages!, 'taux')) ?? 0;
+        detail.text = 'Ticket ${numeroTicket(cle)} : ${valeur(d, 'service')}\n'
+            '${valeur(d, 'solution')}\n'
+            'Temps : ${dureeTexte(minutes)} à ${argent(taux)} / h';
+        montant.text = ((minutes * taux / 60).round() / 100).toStringAsFixed(2);
+      }
+      pret = true;
+    } catch (e) {
+      message = 'Lecture impossible : $e';
+    }
+    if (mounted) setState(() {});
+  }
+
+  bool get taxable =>
+      reglages != null &&
+      valeur(reglages!, 'tps').isNotEmpty &&
+      valeur(reglages!, 'tvq').isNotEmpty;
+
+  Future<void> emettre() async {
+    final base_ = enCents(montant.text);
+    if (nom.text.trim().isEmpty ||
+        detail.text.trim().isEmpty ||
+        base_ == null ||
+        base_ == 0) {
+      setState(() =>
+          message = 'Écris le nom, le détail et un montant plus grand que 0.');
+      return;
+    }
+    setState(() => enCours = true);
+    try {
+      final cle = widget.ticket;
+      if (cle != null &&
+          (await base('tickets/${widget.uid}/$cle/facture').get()).exists) {
+        throw 'ce ticket est déjà facturé';
+      }
+      final compteur = await base('compteurs/facture').runTransaction(
+          (v) => Transaction.success(((v as num?)?.toInt() ?? 0) + 1));
+      final rang = (compteur.snapshot.value as num).toInt();
+      final d = DateTime.now();
+      final numero = 'F-${d.year}-${rang.toString().padLeft(4, '0')}';
+      final tps = taxable ? (base_ * 0.05).round() : 0;
+      final tvq = taxable ? (base_ * 0.09975).round() : 0;
+      final total = base_ + tps + tvq;
+      final r = reglages!;
+      final texte = [
+        'FACTURE $numero',
+        valeur(r, 'entreprise'),
+        valeur(r, 'adresse'),
+        'Date : ${jourTexte(d)}',
+        'Client : ${nom.text.trim()}',
+        '',
+        detail.text.trim(),
+        '',
+        'Sous-total : ${argent(base_)}',
+        if (taxable) 'TPS (5 %) no ${valeur(r, 'tps')} : ${argent(tps)}',
+        if (taxable) 'TVQ (9,975 %) no ${valeur(r, 'tvq')} : ${argent(tvq)}',
+        'TOTAL : ${argent(total)}',
+        if (valeur(r, 'paiement').isNotEmpty) '\n${valeur(r, 'paiement')}',
+      ].join('\n');
+      final id = base('factures').push().key!;
+      await FirebaseDatabase.instance.ref().update({
+        'factures/$id': {
+          'numero': numero,
+          'client': widget.uid,
+          'nom': nom.text.trim(),
+          'date': jourTexte(d),
+          'total': total,
+          'statut': 'À payer',
+          'texte': texte,
+          if (cle != null) 'ticket': numeroTicket(cle),
+        },
+        'dossier/${widget.uid}/documents/$id': {
+          'type': 'Facture',
+          'titre': numero,
+          'fait': texte,
+          'montant': argent(total),
+          'date': jourTexte(d),
+          'statut': 'À payer',
+        },
+        if (cle != null) 'tickets/${widget.uid}/$cle/facture': numero,
+      });
+      // Copie par courriel, avec le même formulaire que les rapports.
+      try {
+        await http.post(Uri.base.resolve('/__forms.html'), body: {
+          'form-name': 'rapport',
+          'ticket': numero,
+          'technicien': 'Facturation',
+          'client': nom.text.trim(),
+          'rapport': texte,
+        }).timeout(const Duration(seconds: 20));
+      } catch (e) {
+        debugPrint('Copie de facture : $e');
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Facture $numero créée ✔')));
+        Navigator.pop(context);
+      }
+      return;
+    } catch (e) {
+      message = 'La facture n’a pas été créée : $e';
+    }
+    if (mounted) setState(() => enCours = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Nouvelle facture', [
+        if (!pret && message.isEmpty) const LinearProgressIndicator(),
+        TextField(
+            controller: nom,
+            maxLength: 100,
+            decoration: const InputDecoration(labelText: 'Nom du client')),
+        TextField(
+            controller: detail,
+            maxLength: 1500,
+            maxLines: 6,
+            decoration: const InputDecoration(labelText: 'Détail')),
+        TextField(
+            controller: montant,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+                labelText: 'Montant avant taxes (\$)')),
+        if (pret)
+          Text(taxable
+              ? 'La TPS et la TVQ seront ajoutées.'
+              : 'Aucune taxe : les numéros de TPS et de TVQ sont vides.'),
+        const SizedBox(height: 8),
+        if (message.isNotEmpty) Text(message, textAlign: TextAlign.center),
+        FilledButton(
+            onPressed: enCours || !pret ? null : emettre,
+            child: const Text('Créer la facture')),
       ]);
 }
 
@@ -4948,7 +5321,7 @@ class Donnees extends StatelessWidget {
 }
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
-const nouveautes = <String>{'Outils', 'Logiciels', 'Tickets'};
+const nouveautes = <String>{'Outils', 'Logiciels', 'Tickets', 'Facturation'};
 
 class Nouveau extends StatelessWidget {
   const Nouveau({super.key});
@@ -5636,11 +6009,6 @@ class Documents extends StatelessWidget {
                       context, () => d.ref.update({'statut': 'Refusée'})),
                   child: const Text('Refuser')),
             ]),
-          if (equipe && type == 'Facture' && statut == 'À payer')
-            TextButton(
-                onPressed: () => tenter(
-                    context, () => d.ref.update({'statut': 'Payée'})),
-                child: const Text('Marquer comme payée')),
         ],
       ),
     );
@@ -5650,13 +6018,25 @@ class Documents extends StatelessWidget {
   Widget build(BuildContext context) =>
       Page(equipe ? 'Documents du client' : 'Rapports et factures', [
         if (equipe)
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final t in const ['Rapport', 'Soumission', 'Facture'])
-              FilledButton.tonalIcon(
-                  icon: const Icon(Icons.add),
-                  label: Text(t),
-                  onPressed: () => creer(context, t)),
-          ]),
+          FutureBuilder(
+            future: estAdmin(),
+            builder: (context, admin) =>
+                Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final t in [
+                'Rapport',
+                if (admin.data == true) 'Soumission',
+              ])
+                FilledButton.tonalIcon(
+                    icon: const Icon(Icons.add),
+                    label: Text(t),
+                    onPressed: () => creer(context, t)),
+              if (admin.data == true)
+                FilledButton.icon(
+                    icon: const Icon(Icons.request_quote),
+                    label: const Text('Facture'),
+                    onPressed: () => aller(context, EditeurFacture(uid))),
+            ]),
+          ),
         elements('dossier/$uid/documents', 'Aucun document pour le moment.',
             (d) => carte(context, d)),
       ]);
