@@ -24,7 +24,10 @@ jobs:
           for f in web/icons/*.png; do cp web/favicon.png "$f"; done
           cp ../RepareToi-MonOrdi.zip web/ || echo 'ATTENTION : RepareToi-MonOrdi.zip absent du depot'
       - name: Compiler
-        run: cd app && flutter build web --release
+        run: |
+          cd app
+          flutter build web --release
+          printf '/*\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n' > build/web/_headers
       - uses: actions/upload-artifact@v4
         with:
           name: reparetoi-web
