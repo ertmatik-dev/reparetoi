@@ -112,7 +112,10 @@ class Page extends StatelessWidget {
                     const AccesEquipe(),
                     const PastilleCredits(),
                   ]))
-                : Text(titre)),
+                : Text(titre),
+            actions: [
+              if (titre != 'RépareToi') const BoutonAccueil(),
+            ]),
         floatingActionButton:
             titre == 'Messagerie' ? null : const BoutonChat(),
         bottomNavigationBar: const SafeArea(
@@ -144,6 +147,20 @@ class Page extends StatelessWidget {
                 ]),
           ),
         )),
+      );
+}
+
+// En haut de chaque page : revient directement à l’accueil.
+class BoutonAccueil extends StatelessWidget {
+  const BoutonAccueil({super.key});
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: FilledButton.tonalIcon(
+          icon: const Icon(Icons.home),
+          label: const Text('Accueil'),
+          onPressed: () => Navigator.popUntil(context, (r) => r.isFirst),
+        ),
       );
 }
 
@@ -5517,8 +5534,7 @@ class Donnees extends StatelessWidget {
   ];
 
   @override
-  Widget build(BuildContext context) => Membres(
-      () => Page('Protéger vos données', [
+  Widget build(BuildContext context) => Page('Protéger vos données', [
         for (final f in fiches)
           Card(
             child: ExpansionTile(
@@ -5532,7 +5548,7 @@ class Donnees extends StatelessWidget {
         option(context, Icons.support_agent,
             'Besoin d’aide pour tes sauvegardes ?',
             const Contact('Sauvegarde de données')),
-      ]));
+      ]);
 }
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
@@ -8133,10 +8149,9 @@ class TuilesAccueil extends StatelessWidget {
               const Tuile('J’ai un problème', Icons.build),
               const Tuile('Outils', Icons.handyman),
               const Tuile('Apprendre', Icons.lightbulb),
-              if (membre) ...const [
-                Tuile('Demander de l’aide', Icons.support_agent),
-                Tuile('Protéger vos données', Icons.shield),
-              ],
+              const Tuile('Protéger vos données', Icons.shield),
+              if (membre)
+                const Tuile('Demander de l’aide', Icons.support_agent),
             ]),
             if (!membre) ...[
               const SizedBox(height: 12),
