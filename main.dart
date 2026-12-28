@@ -1529,27 +1529,35 @@ class BandeauTech extends StatelessWidget {
     return StreamBuilder(
       stream: base('techs').onValue,
       builder: (context, snap) {
-        if (!snap.hasData) return const SizedBox.shrink();
-        final dispo = snap.data!.snapshot.children.isNotEmpty;
-        return ListTile(
-          leading: Icon(Icons.circle,
-              color: dispo ? Colors.green : Colors.grey),
-          title: Text(dispo
-              ? 'Technicien disponible'
-              : 'Laisse ta demande, nous répondrons plus tard'),
-          subtitle: dispo
-              ? null
-              : Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: FilledButton.tonal(
-                      onPressed: () => aller(
-                          context, const Formulaire('Question générale')),
-                      child: const Text('Créer ma demande'),
-                    ),
-                  ),
-                ),
+        final dispo = snap.data?.snapshot.children.isNotEmpty ?? false;
+        return Card(
+          color: dispo ? const Color(0xFF065F46) : const Color(0xFF1E3A8A),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(children: [
+              const Icon(Icons.support_agent, size: 44, color: Colors.white),
+              const SizedBox(height: 8),
+              const Text('Un technicien peut t’aider',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Text(
+                  dispo
+                      ? '🟢 En ligne maintenant : aide rapide possible'
+                      : 'Laisse ta demande : le délai dépend des disponibilités',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white)),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () =>
+                    aller(context, const Formulaire('Question générale')),
+                child: const Text('Demander un technicien'),
+              ),
+            ]),
+          ),
         );
       },
     );
@@ -1964,7 +1972,7 @@ class PanelAdmin extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Page('Panneau admin', [
         grille(const [
-          Tuile('Demandes des clients', Icons.inbox, page: Demandes()),
+          Tuile('Tickets', Icons.confirmation_number, page: Tickets()),
           Tuile('Messagerie', Icons.chat, page: Conversations()),
           Tuile('Rendez-vous des clients', Icons.event,
               page: RendezVousEquipe()),
@@ -2291,55 +2299,409 @@ class Statut extends StatelessWidget {
       ]);
 }
 
-class Demandes extends StatelessWidget {
-  const Demandes({super.key});
+const statutsTicket = ['Reçue', 'En cours', 'En attente', 'Terminée'];
+const prioritesTicket = ['Basse', 'Normale', 'Urgente'];
+
+// Numéro lisible tiré de l’identifiant de la demande.
+String numeroTicket(String cle) {
+  final c = cle
+      .replaceAll(RegExp('[^A-Za-z0-9]'), '')
+      .toUpperCase()
+      .padLeft(6, '0');
+  return 'RT-${c.substring(c.length - 6)}';
+}
+
+String dureeTexte(int minutes) => minutes < 60
+    ? '$minutes min'
+    : '${minutes ~/ 60} h ${(minutes % 60).toString().padLeft(2, '0')}';
+
+Color couleurPriorite(String p) => switch (p) {
+      'Urgente' => Colors.redAccent,
+      'Basse' => Colors.blueGrey,
+      _ => Colors.amber,
+    };
+
+List<DataSnapshot> journalTicket(DataSnapshot? t) =>
+    t?.child('journal').children.toList() ?? [];
+
+int minutesTicket(DataSnapshot? t) => journalTicket(t).fold(
+    0,
+    (total, e) =>
+        total + ((e.child('minutes').value as num?)?.toInt() ?? 0));
+
+// Rapport en texte. La version client n’a pas les notes internes.
+String rapportTicket(String cle, DataSnapshot d, DataSnapshot? t,
+    {required bool pourClient}) {
+  String v(String c) => valeur(d, c);
+  final priorite = '${t?.child('priorite').value ?? 'Normale'}';
+  final lignes = <String>[
+    'RAPPORT D’INTERVENTION — RépareToi',
+    'Ticket : ${numeroTicket(cle)}',
+    'Ouvert le : ${v('date')}',
+    'État : ${v('statut')}',
+    if (!pourClient) 'Priorité : $priorite',
+    '',
+    'Client : ${v('nom')}',
+    'Contact : ${v('contact')}',
+    'Service : ${v('service')}',
+    if (v('type').isNotEmpty) 'Intervention : ${v('type')}',
+    if (v('techNom').isNotEmpty) 'Technicien : ${v('techNom')}',
+    '',
+    'PROBLÈME',
+    v('description'),
+    '',
+    'TRAVAIL EFFECTUÉ',
+  ];
+  var total = 0;
+  for (final e in journalTicket(t)) {
+    final interne = e.child('interne').value == true;
+    final minutes = (e.child('minutes').value as num?)?.toInt() ?? 0;
+    total += minutes;
+    if (pourClient && interne) continue;
+    lignes.add('- ${valeur(e, 'jour')} (${valeur(e, 'auteur')}'
+        '${minutes > 0 ? ', ${dureeTexte(minutes)}' : ''})'
+        '${interne ? ' [note interne]' : ''} : ${valeur(e, 'texte')}');
+  }
+  lignes.addAll([
+    '',
+    'Temps total : ${dureeTexte(total)}',
+    '',
+    'SOLUTION',
+    v('solution').isEmpty ? 'À venir' : v('solution'),
+  ]);
+  return lignes.join('\n');
+}
+
+// Copie du rapport complet par courriel, avec les formulaires Netlify.
+Future<bool> sauvegarderRapport(String uid, String cle) async {
+  try {
+    final d = await base('demandes/$uid/$cle').get();
+    final t = await base('tickets/$uid/$cle').get();
+    final r = await http.post(Uri.base.resolve('/__forms.html'), body: {
+      'form-name': 'rapport',
+      'ticket': numeroTicket(cle),
+      'technicien': valeur(d, 'techNom'),
+      'client': valeur(d, 'nom'),
+      'rapport': rapportTicket(cle, d, t, pourClient: false),
+    }).timeout(const Duration(seconds: 20));
+    return r.statusCode == 200;
+  } catch (e) {
+    debugPrint('Rapport : $e');
+    return false;
+  }
+}
+
+class Tickets extends StatefulWidget {
+  const Tickets({super.key});
   @override
-  Widget build(BuildContext context) => Page('Demandes des clients', [
+  State<Tickets> createState() => _TicketsState();
+}
+
+class _TicketsState extends State<Tickets> {
+  String filtre = 'Ouverts';
+  String recherche = '';
+
+  @override
+  Widget build(BuildContext context) => Page('Tickets', [
+        TextField(
+            decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                labelText: 'Numéro, client, service ou mot'),
+            onChanged: (v) =>
+                setState(() => recherche = v.trim().toLowerCase())),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final f in ['Ouverts', ...statutsTicket, 'Tous'])
+            ChoiceChip(
+                label: Text(f),
+                selected: filtre == f,
+                onSelected: (_) => setState(() => filtre = f)),
+        ]),
+        const SizedBox(height: 8),
         StreamBuilder(
           stream: base('demandes').onValue,
-          builder: (context, snap) {
-            if (snap.hasError) return const Text('Accès refusé.');
-            if (!snap.hasData) return const LinearProgressIndicator();
-            return Column(children: [
-              for (final client in snap.data!.snapshot.children)
-                for (final d in client.children)
+          builder: (context, demandes) => StreamBuilder(
+            stream: base('tickets').onValue,
+            builder: (context, infos) {
+              if (demandes.hasError) return const Text('Accès refusé.');
+              if (!demandes.hasData) return const LinearProgressIndicator();
+              String priorite(String uid, String id) =>
+                  '${infos.data?.snapshot.child('$uid/$id/priorite').value ?? 'Normale'}';
+              final liste = <(String, DataSnapshot)>[];
+              for (final client in demandes.data!.snapshot.children) {
+                for (final d in client.children) {
+                  final statut = valeur(d, 'statut');
+                  if (filtre == 'Ouverts' && statut == 'Terminée') continue;
+                  if (filtre != 'Ouverts' &&
+                      filtre != 'Tous' &&
+                      statut != filtre) {
+                    continue;
+                  }
+                  final texte = '${numeroTicket(d.key!)} ${valeur(d, 'nom')} '
+                          '${valeur(d, 'service')} ${valeur(d, 'description')} '
+                          '${valeur(d, 'techNom')}'
+                      .toLowerCase();
+                  if (!texte.contains(recherche)) continue;
+                  liste.add((client.key!, d));
+                }
+              }
+              // Urgents d’abord, puis les plus récents.
+              int rang((String, DataSnapshot) x) =>
+                  prioritesTicket.indexOf(priorite(x.$1, x.$2.key!));
+              liste.sort((a, b) {
+                final r = rang(b).compareTo(rang(a));
+                return r != 0 ? r : b.$2.key!.compareTo(a.$2.key!);
+              });
+              if (liste.isEmpty) return const Text('Aucun ticket ici.');
+              return Column(children: [
+                for (final (uid, d) in liste)
                   Card(
                     child: ListTile(
-                      leading: IconButton(
-                        tooltip: 'Écrire au client',
-                        icon: const Icon(Icons.mail),
-                        onPressed: () => ecrireAuClient(context, client.key!),
-                      ),
+                      leading: Icon(Icons.confirmation_number,
+                          color: couleurPriorite(priorite(uid, d.key!))),
                       title: Text(
-                          '${d.child('service').value} : ${d.child('statut').value}'),
+                          '${numeroTicket(d.key!)} · ${valeur(d, 'service')}'),
                       subtitle: Text(
-                          '${d.child('date').value}\n${d.child('description').value}'
-                          '${d.child('statut').value == 'Terminée' ? '\n${corrigePar(d)}' : ''}'),
-                      trailing: PopupMenuButton<String>(
-                        onSelected: (v) async {
-                          await d.ref.update({
-                            'statut': v,
-                            if (v == 'En cours')
-                              'dateEnCours': ServerValue.timestamp,
-                            if (v == 'Terminée')
-                              'dateFin': ServerValue.timestamp,
-                            if (v == 'Terminée') ...await signature(),
-                          });
-                          if (v == 'Terminée' &&
-                              d.child('service').value != serviceAchat &&
-                              context.mounted) {
-                            await proposerBonus(context, client.key!);
-                          }
-                        },
-                        itemBuilder: (_) => [
-                          for (final v in ['Reçue', 'En cours', 'Terminée'])
-                            PopupMenuItem(value: v, child: Text(v)),
-                        ],
-                      ),
+                          '${valeur(d, 'nom')} · ${valeur(d, 'date')}\n'
+                          '${valeur(d, 'statut')} · ${priorite(uid, d.key!)}'
+                          '${valeur(d, 'techNom').isEmpty ? '' : ' · ${valeur(d, 'techNom')}'}'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => aller(context, FicheTicket(uid, d.key!)),
                     ),
                   ),
-            ]);
-          },
+              ]);
+            },
+          ),
+        ),
+      ]);
+}
+
+class FicheTicket extends StatefulWidget {
+  final String uid, cle;
+  const FicheTicket(this.uid, this.cle, {super.key});
+  @override
+  State<FicheTicket> createState() => _FicheTicketState();
+}
+
+class _FicheTicketState extends State<FicheTicket> {
+  final travail = TextEditingController();
+  final minutes = TextEditingController();
+  final solution = TextEditingController();
+  bool interne = false, solutionLue = false, enCours = false;
+  String message = '';
+
+  String get uid => widget.uid;
+  String get cle => widget.cle;
+
+  @override
+  void dispose() {
+    travail.dispose();
+    minutes.dispose();
+    solution.dispose();
+    super.dispose();
+  }
+
+  Future<void> ajouterNote() async {
+    if (travail.text.trim().isEmpty || enCours) return;
+    setState(() => enCours = true);
+    await tenter(context, () async {
+      final qui = await signature();
+      final d = DateTime.now();
+      String n(int x) => x.toString().padLeft(2, '0');
+      await base('tickets/$uid/$cle/journal').push().set({
+        'date': ServerValue.timestamp,
+        'jour': '${d.year}-${n(d.month)}-${n(d.day)} ${n(d.hour)}:${n(d.minute)}',
+        'texte': travail.text.trim(),
+        'minutes': (int.tryParse(minutes.text.trim()) ?? 0).clamp(0, 1440),
+        'auteur': qui['techNom'] ?? 'Équipe',
+        'auteurUid': qui['tech'],
+        'interne': interne,
+      });
+      travail.clear();
+      minutes.clear();
+    });
+    if (mounted) setState(() => enCours = false);
+  }
+
+  Future<void> changerStatut(String v, String service) async {
+    if (v == 'Terminée' && solution.text.trim().isEmpty) {
+      setState(() => message = 'Écris la solution avant de fermer le ticket.');
+      return;
+    }
+    await tenter(context, () async {
+      await base('demandes/$uid/$cle').update({
+        'statut': v,
+        if (v == 'En cours') 'dateEnCours': ServerValue.timestamp,
+        if (v == 'En cours') ...await signature(),
+        if (v == 'Terminée') 'dateFin': ServerValue.timestamp,
+        if (v == 'Terminée') 'solution': solution.text.trim(),
+        if (v == 'Terminée') ...await signature(),
+      });
+    });
+    if (v != 'Terminée') return;
+    final ok = await sauvegarderRapport(uid, cle);
+    if (!mounted) return;
+    setState(() => message = ok
+        ? 'Ticket fermé. Sauvegarde du rapport envoyée ✔'
+        : 'Ticket fermé, mais la sauvegarde n’est pas partie.');
+    if (service != serviceAchat) await proposerBonus(context, uid);
+  }
+
+  Future<void> ecrireAuClientParCourriel(DataSnapshot d, DataSnapshot? t) async {
+    var adresse = RegExp(r'[^\s:]+@[^\s]+')
+            .firstMatch(valeur(d, 'contact'))
+            ?.group(0) ??
+        '';
+    if (adresse.isEmpty) {
+      try {
+        adresse = '${(await base('users/$uid/email').get()).value ?? ''}';
+      } catch (_) {}
+    }
+    final rapport = rapportTicket(cle, d, t, pourClient: true);
+    // Le texte est aussi copié : un long rapport peut être coupé par le courriel.
+    await Clipboard.setData(ClipboardData(text: rapport));
+    await launchUrl(Uri.parse('mailto:$adresse'
+        '?subject=${Uri.encodeComponent('Rapport ${numeroTicket(cle)} — RépareToi')}'
+        '&body=${Uri.encodeComponent(rapport.length > 1500 ? 'Colle ici le rapport copié (Ctrl + V).' : rapport)}'));
+    if (mounted) {
+      setState(() => message = 'Rapport copié. Vérifie le courriel avant de l’envoyer.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Page(numeroTicket(cle), [
+        StreamBuilder(
+          stream: base('demandes/$uid/$cle').onValue,
+          builder: (context, demande) => StreamBuilder(
+            stream: base('tickets/$uid/$cle').onValue,
+            builder: (context, infos) {
+              if (demande.hasError) return const Text('Accès refusé.');
+              final d = demande.data?.snapshot;
+              if (d == null) return const LinearProgressIndicator();
+              if (!d.exists) return const Text('Ce ticket n’existe plus.');
+              final t = infos.data?.snapshot;
+              if (!solutionLue) {
+                solutionLue = true;
+                solution.text = valeur(d, 'solution');
+              }
+              final statut = valeur(d, 'statut');
+              final priorite = '${t?.child('priorite').value ?? 'Normale'}';
+              return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Card(
+                      child: ListTile(
+                        title: Text(
+                            '${valeur(d, 'service')} · ${valeur(d, 'nom')}'),
+                        subtitle: SelectableText(
+                            '${valeur(d, 'date')} · ${valeur(d, 'type')}\n'
+                            '${valeur(d, 'contact')}\n\n${valeur(d, 'description')}'),
+                        trailing: IconButton(
+                            tooltip: 'Message au client',
+                            icon: const Icon(Icons.chat),
+                            onPressed: () => ecrireAuClient(context, uid)),
+                      ),
+                    ),
+                    const Text('État'),
+                    Wrap(spacing: 8, children: [
+                      for (final v in statutsTicket)
+                        ChoiceChip(
+                            label: Text(v),
+                            selected: statut == v,
+                            onSelected: (_) {
+                              if (statut != v) {
+                                changerStatut(v, valeur(d, 'service'));
+                              }
+                            }),
+                    ]),
+                    const SizedBox(height: 8),
+                    const Text('Priorité'),
+                    Wrap(spacing: 8, children: [
+                      for (final v in prioritesTicket)
+                        ChoiceChip(
+                            label: Text(v),
+                            selected: priorite == v,
+                            onSelected: (_) => tenter(
+                                context,
+                                () => base('tickets/$uid/$cle/priorite')
+                                    .set(v))),
+                    ]),
+                    const Divider(height: 32),
+                    Text(
+                        'Journal de travail · ${dureeTexte(minutesTicket(t))}',
+                        style: const TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.bold)),
+                    for (final e in journalTicket(t))
+                      ListTile(
+                        leading: Icon(e.child('interne').value == true
+                            ? Icons.lock
+                            : Icons.build),
+                        title: Text(valeur(e, 'texte')),
+                        subtitle: Text(
+                            '${valeur(e, 'jour')} · ${valeur(e, 'auteur')} · '
+                            '${dureeTexte((e.child('minutes').value as num?)?.toInt() ?? 0)}'),
+                      ),
+                    TextField(
+                        controller: travail,
+                        maxLength: 1500,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                            labelText: 'Ce que tu as fait (sans mot de passe)')),
+                    TextField(
+                        controller: minutes,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                            labelText: 'Temps passé (minutes)')),
+                    CheckboxListTile(
+                        value: interne,
+                        title: const Text(
+                            'Note interne (absente du rapport client)'),
+                        onChanged: (v) =>
+                            setState(() => interne = v ?? false)),
+                    FilledButton.tonal(
+                        onPressed: enCours ? null : ajouterNote,
+                        child: const Text('Ajouter au journal')),
+                    const Divider(height: 32),
+                    TextField(
+                        controller: solution,
+                        maxLength: 1500,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                            labelText:
+                                'Solution (visible par le client, requise pour fermer)')),
+                    if (message.isNotEmpty)
+                      Text(message, textAlign: TextAlign.center),
+                    const SizedBox(height: 8),
+                    FilledButton.icon(
+                        icon: const Icon(Icons.save),
+                        label: const Text('Envoyer la sauvegarde'),
+                        onPressed: () async {
+                          final ok = await sauvegarderRapport(uid, cle);
+                          if (mounted) {
+                            setState(() => message = ok
+                                ? 'Sauvegarde envoyée ✔'
+                                : 'L’envoi a échoué (fonctionne sur le site Netlify).');
+                          }
+                        }),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                        icon: const Icon(Icons.mail),
+                        label: const Text('Envoyer le rapport au client'),
+                        onPressed: () => ecrireAuClientParCourriel(d, t)),
+                    TextButton.icon(
+                        icon: const Icon(Icons.copy),
+                        label: const Text('Copier le rapport complet'),
+                        onPressed: () async {
+                          await Clipboard.setData(ClipboardData(
+                              text: rapportTicket(cle, d, t,
+                                  pourClient: false)));
+                          if (mounted) {
+                            setState(() => message = 'Rapport copié ✔');
+                          }
+                        }),
+                  ]);
+            },
+          ),
         ),
       ]);
 }
@@ -2511,6 +2873,7 @@ class ListeTech extends StatelessWidget {
         'dateFin': ServerValue.timestamp,
         ...await signature(),
       });
+      await sauvegarderRapport(d.ref.parent!.key!, d.key!);
       if (d.child('service').value != serviceAchat && context.mounted) {
         await proposerBonus(context, d.ref.parent!.key!);
       }
@@ -3271,7 +3634,7 @@ class AlerteDemandes extends StatelessWidget {
                           context,
                           estTech
                               ? const ListeTech('cours')
-                              : const Demandes()),
+                              : const Tickets()),
                     ),
                   );
                 },
@@ -4585,7 +4948,7 @@ class Donnees extends StatelessWidget {
 }
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
-const nouveautes = <String>{'Outils', 'Logiciels'};
+const nouveautes = <String>{'Outils', 'Logiciels', 'Tickets'};
 
 class Nouveau extends StatelessWidget {
   const Nouveau({super.key});
@@ -5487,6 +5850,8 @@ class AlerteSuivi extends StatelessWidget {
 }
 
 List<Widget> outilsTech(BuildContext context) => [
+                  option(context, Icons.confirmation_number,
+                      'Tickets et rapports', const Tickets()),
                   option(context, Icons.chat, 'Messagerie',
                       const Conversations()),
                   option(context, Icons.pending_actions, 'Demandes en cours',
@@ -6443,6 +6808,7 @@ class _SupprimerCompteState extends State<SupprimerCompte> {
       final uid = u.uid;
       await FirebaseDatabase.instance.ref().update({
         'demandes/$uid': null,
+        'tickets/$uid': null,
         'chats/$uid': null,
         'dossier/$uid': null,
         'candidatures/$uid': null,
