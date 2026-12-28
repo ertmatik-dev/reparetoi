@@ -439,9 +439,11 @@ const astuces = <Solution>[
 class Astuces extends StatelessWidget {
   const Astuces({super.key});
   @override
-  Widget build(BuildContext context) => Page('Trucs et astuces', [
+  Widget build(BuildContext context) => ValueListenableBuilder(
+      valueListenable: versionContenu,
+      builder: (context, _, __) => Page('Trucs et astuces', [
         option(context, Icons.router, 'Choisir son routeur', const Routeur()),
-        for (final a in astuces)
+        for (final a in fiches('Trucs et astuces'))
           Card(
             child: ExpansionTile(
               title: Text(a.titre),
@@ -456,7 +458,7 @@ class Astuces extends StatelessWidget {
               ],
             ),
           ),
-      ]);
+      ]));
 }
 
 // Chaque image : icône, choix à toucher, explication.
@@ -551,7 +553,9 @@ class Solutions extends StatelessWidget {
   final String service;
   const Solutions(this.service, {super.key});
   @override
-  Widget build(BuildContext context) => Page(service, [
+  Widget build(BuildContext context) => ValueListenableBuilder(
+      valueListenable: versionContenu,
+      builder: (context, _, __) => Page(service, [
         const Text(
             'Essaie ceci d’abord. Odeur de brûlé ou batterie gonflée : arrête, et débranche seulement si c’est sans danger. Fumée ou feu : sors et compose le 911.'),
         const SizedBox(height: 12),
@@ -571,7 +575,7 @@ class Solutions extends StatelessWidget {
               onTap: () => aller(context, const Cartouche()),
             ),
           ),
-        for (final x in solutions[service] ?? const <Solution>[])
+        for (final x in fiches(service))
           Card(
             child: ExpansionTile(
               title: Text(x.titre),
@@ -624,7 +628,7 @@ class Solutions extends StatelessWidget {
           onPressed: () => aller(context, Contact(service)),
           child: const Text('Trouver un technicien'),
         ),
-      ]);
+      ]));
 }
 
 const courriel = 'service@rslinformatique.ca';
@@ -942,8 +946,10 @@ const topWindows = <Solution>[
 class TopWindows extends StatelessWidget {
   const TopWindows({super.key});
   @override
-  Widget build(BuildContext context) => Page('Top 10 Windows', [
-        for (final q in topWindows)
+  Widget build(BuildContext context) => ValueListenableBuilder(
+      valueListenable: versionContenu,
+      builder: (context, _, __) => Page('Top 10 Windows', [
+        for (final q in fiches('Top 10 Windows'))
           Card(
             child: ExpansionTile(
               title: Text(q.titre),
@@ -957,7 +963,7 @@ class TopWindows extends StatelessWidget {
               aller(context, const Contact('Problème Windows')),
           child: const Text('Trouver un technicien'),
         ),
-      ]);
+      ]));
 }
 
 const cle = 'historique';
@@ -1410,13 +1416,12 @@ const conservation =
 class Joindre extends StatelessWidget {
   const Joindre({super.key});
   @override
-  Widget build(BuildContext context) => Page('Nous joindre', [
-        const Text('RépareToi, une production de RSL Informatique\n'
-            'Informatique commerciale et résidentielle\n'
-            'Service sur rendez-vous : support à distance, installation sur place et formation.\n\n'
-            'Courriel : $courriel\n'
-            'Territoire : $territoire\n'
-            'Délai de réponse : $delai'),
+  Widget build(BuildContext context) => ValueListenableBuilder(
+      valueListenable: versionContenu,
+      builder: (context, _, __) => Page('Nous joindre', [
+        Text(texteSite('joindre').isNotEmpty
+            ? texteSite('joindre')
+            : joindreDefaut),
         const SizedBox(height: 16),
         FilledButton.tonalIcon(
           icon: const Icon(Icons.facebook),
@@ -1429,7 +1434,7 @@ class Joindre extends StatelessWidget {
           onPressed: () => aller(context, const Contact('Question générale')),
           child: const Text('Demander de l’aide'),
         ),
-      ]);
+      ]));
 }
 
 class Confidentialite extends StatelessWidget {
@@ -1470,6 +1475,11 @@ Future<void> compter() async {
     }
     await auth.authStateChanges().first;
     if (auth.currentUser == null) await auth.signInAnonymously();
+    base('contenu').onValue.listen((e) {
+      final v = e.snapshot.value;
+      contenuSite = v is Map ? v : {};
+      versionContenu.value++;
+    }, onError: (_) {});
     DatabaseReference? ici;
     StreamSubscription<DatabaseEvent>? acces;
     auth.authStateChanges().listen((u) {
@@ -1950,6 +1960,7 @@ class PanelAdmin extends StatelessWidget {
           Tuile('Ordinateurs des clients', Icons.computer,
               page: OrdisEquipe()),
           Tuile('Utilisateurs', Icons.people, page: Utilisateurs()),
+          Tuile('Gérer le contenu', Icons.edit_note, page: GererContenu()),
           Tuile('Crédits', Icons.toll, page: GererCredits()),
           Tuile('Inviter quelqu’un', Icons.person_add_alt_1,
               page: InviterEquipe(admin: true)),
@@ -2866,13 +2877,13 @@ List<Resultat> contenu() => [
       ])
         Resultat(nom, Icons.build, () => Solutions(nom),
             cles: cles,
-            texte: (solutions[nom] ?? const <Solution>[])
+            texte: fiches(nom)
                 .map((x) => '${x.titre} ${x.texte}')
                 .join(' ')),
-      for (final t in topWindows)
+      for (final t in fiches('Top 10 Windows'))
         Resultat(t.titre, Icons.window, () => const TopWindows(),
             texte: t.texte),
-      for (final a in astuces)
+      for (final a in fiches('Trucs et astuces'))
         Resultat(a.titre, Icons.lightbulb, () => const Astuces(),
             texte: a.texte),
       for (final f in Donnees.fiches)
@@ -5902,7 +5913,9 @@ class QuiSommesNous extends StatelessWidget {
         ),
       );
 
-  List<Widget> presentation() => [
+  List<Widget> presentation() => texteSite('qui').isNotEmpty
+      ? [Text(texteSite('qui'), style: const TextStyle(fontSize: 16))]
+      : [
         const Text(
             'Chez RépareToi, nous pensons que tu peux régler toi-même tes problèmes informatiques de base, sans payer.',
             textAlign: TextAlign.center,
@@ -5925,7 +5938,9 @@ class QuiSommesNous extends StatelessWidget {
       ];
 
   @override
-  Widget build(BuildContext context) => Page('Qui sommes-nous ?', [
+  Widget build(BuildContext context) => ValueListenableBuilder(
+      valueListenable: versionContenu,
+      builder: (context, _, __) => Page('Qui sommes-nous ?', [
         ...presentation(),
         const SizedBox(height: 12),
         FilledButton(
@@ -5933,7 +5948,7 @@ class QuiSommesNous extends StatelessWidget {
               aller(context, const Contact('Question générale')),
           child: const Text('Demander de l’aide'),
         ),
-      ]);
+      ]));
 }
 
 // Écran de bienvenue à la première visite (mémorisé dans le navigateur).
@@ -6131,7 +6146,7 @@ const maxInvitations = 10;
 const creditsBonusService = 30;
 const joursBonus = 30;
 // Ce que les crédits permettent d’obtenir : modifie les montants ici.
-const tarifsCredits = <String, int>{
+const tarifsDefaut = <String, int>{
   'Question au technicien par clavardage': 10,
   'Aide à distance, 30 minutes': 30,
   'Aide à distance, 1 heure': 60,
@@ -6551,7 +6566,7 @@ class _SoldeCreditsState extends State<SoldeCredits> {
 
 const serviceAchat = 'Achat de crédits';
 // Forfaits en vente : crédits -> prix en dollars.
-const forfaitsCredits = <int, int>{10: 5, 30: 15, 60: 50};
+const forfaitsDefaut = <int, int>{10: 5, 30: 15, 60: 50};
 
 Future<bool> estUnClient() async {
   final uid = monUid();
@@ -6947,4 +6962,406 @@ Future<void> reclamerCadeau() async {
   } catch (_) {
     // On réessaiera à la prochaine visite.
   }
+}
+
+// ---------- Contenu modifiable par l’admin ----------
+Map contenuSite = {};
+final versionContenu = ValueNotifier<int>(0);
+
+const joindreDefaut = 'RépareToi, une production de RSL Informatique\n'
+    'Informatique commerciale et résidentielle\n'
+    'Service sur rendez-vous : support à distance, installation sur place et formation.\n\n'
+    'Courriel : $courriel\n'
+    'Territoire : $territoire\n'
+    'Délai de réponse : $delai';
+
+String texteSite(String nom) {
+  final t = (contenuSite['textes'] as Map?)?[nom];
+  return t is String ? t.trim() : '';
+}
+
+// Firebase refuse certains caractères (comme /) dans les noms.
+String cleContenu(String categorie) =>
+    categorie.replaceAll(RegExp(r'[.#$\[\]/]'), '_');
+
+List<String> get categories =>
+    [...solutions.keys, 'Trucs et astuces', 'Top 10 Windows'];
+
+List<Solution> fichesDefaut(String categorie) => switch (categorie) {
+      'Trucs et astuces' => astuces,
+      'Top 10 Windows' => topWindows,
+      _ => solutions[categorie] ?? const <Solution>[],
+    };
+
+bool estModifiee(String categorie) =>
+    (contenuSite['solutions'] as Map?)?[cleContenu(categorie)] != null;
+
+// Toutes les fiches d’une catégorie, avec l’état « masquée ».
+List<Map<String, Object>> fichesAdmin(String categorie) {
+  final m = (contenuSite['solutions'] as Map?)?[cleContenu(categorie)];
+  if (m is Map) {
+    return [
+      for (final f in (m['liste'] as List?) ?? const [])
+        if (f is Map)
+          {
+            'titre': '${f['titre'] ?? ''}',
+            'texte': '${f['texte'] ?? ''}',
+            'lien': '${f['lien'] ?? ''}',
+            'masque': f['masque'] == true,
+          },
+    ];
+  }
+  return [
+    for (final x in fichesDefaut(categorie))
+      {
+        'titre': x.titre,
+        'texte': x.texte,
+        'lien': x.lien ?? '',
+        'masque': false,
+      },
+  ];
+}
+
+// Les fiches visibles par le public.
+List<Solution> fiches(String categorie) => [
+      for (final f in fichesAdmin(categorie))
+        if (f['masque'] != true)
+          Solution(f['titre'] as String, f['texte'] as String,
+              (f['lien'] as String).isEmpty ? null : f['lien'] as String),
+    ];
+
+int nombreSite(String groupe, String nom, int defaut) {
+  final v = ((contenuSite['prix'] as Map?)?[groupe] as Map?)?[nom];
+  return v is num ? v.toInt() : defaut;
+}
+
+Map<String, int> get tarifsCredits => {
+      for (final (i, e) in tarifsDefaut.entries.indexed)
+        e.key: nombreSite('tarifs', 't$i', e.value),
+    };
+
+Map<int, int> get forfaitsCredits => {
+      for (final e in forfaitsDefaut.entries)
+        e.key: nombreSite('forfaits', 'f${e.key}', e.value),
+    };
+
+Future<bool> publier(BuildContext context, String chemin, Object? valeur) async {
+  final messages = ScaffoldMessenger.of(context);
+  try {
+    await base('contenu/$chemin').set(valeur);
+    messages.showSnackBar(
+        const SnackBar(content: Text('Enregistré. Le site est à jour ✔')));
+    return true;
+  } catch (_) {
+    messages.showSnackBar(const SnackBar(
+        content: Text(
+            'Pas enregistré. Vérifie ta connexion et les règles Firebase.')));
+    return false;
+  }
+}
+
+Future<bool> confirmer(BuildContext context, String question) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(question),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Oui')),
+        ],
+      ),
+    ) ==
+    true;
+
+class GererContenu extends StatelessWidget {
+  const GererContenu({super.key});
+  @override
+  Widget build(BuildContext context) => Page('Gérer le contenu', [
+        const Text('Problèmes et solutions',
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+        for (final c in categories)
+          option(context, Icons.build, c, GererFiches(c)),
+        const Divider(height: 32),
+        option(context, Icons.info, 'Texte « Qui sommes-nous ? »',
+            const GererTexte('qui', 'Qui sommes-nous ?')),
+        option(context, Icons.mail, 'Texte « Nous joindre »',
+            const GererTexte('joindre', 'Nous joindre')),
+        option(context, Icons.attach_money, 'Prix et crédits',
+            const GererPrix()),
+      ]);
+}
+
+class GererFiches extends StatelessWidget {
+  final String categorie;
+  const GererFiches(this.categorie, {super.key});
+
+  Future<bool> sauver(BuildContext context, List<Map<String, Object>> liste) =>
+      publier(context, 'solutions/${cleContenu(categorie)}',
+          {'modifie': true, 'liste': liste});
+
+  Future<void> editer(BuildContext context, int? i) async {
+    final liste = fichesAdmin(categorie);
+    final fiche = await Navigator.push<Map<String, Object>>(
+        context,
+        MaterialPageRoute(
+            builder: (_) => EditerFiche(i == null ? null : liste[i])));
+    if (fiche == null || !context.mounted) return;
+    if (i == null) {
+      liste.add(fiche);
+    } else {
+      liste[i] = fiche;
+    }
+    await sauver(context, liste);
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+      valueListenable: versionContenu,
+      builder: (context, _, __) {
+        final liste = fichesAdmin(categorie);
+        return Page(categorie, [
+          FilledButton.icon(
+              icon: const Icon(Icons.add),
+              label: const Text('Ajouter une fiche'),
+              onPressed: () => editer(context, null)),
+          for (var i = 0; i < liste.length; i++)
+            Card(
+              child: ListTile(
+                title: Text(liste[i]['titre'] as String),
+                subtitle: liste[i]['masque'] == true
+                    ? const Text('Masquée (le public ne la voit pas)')
+                    : null,
+                onTap: () => editer(context, i),
+                trailing: PopupMenuButton<String>(
+                  onSelected: (v) async {
+                    final l = fichesAdmin(categorie);
+                    if (v == 'modifier') return editer(context, i);
+                    if (v == 'supprimer') {
+                      if (!await confirmer(context, 'Supprimer cette fiche ?')) {
+                        return;
+                      }
+                      l.removeAt(i);
+                    } else if (v == 'masquer') {
+                      l[i]['masque'] = l[i]['masque'] != true;
+                    } else if (v == 'monter') {
+                      l.insert(i - 1, l.removeAt(i));
+                    }
+                    if (context.mounted) await sauver(context, l);
+                  },
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(
+                        value: 'modifier', child: Text('Modifier')),
+                    PopupMenuItem(
+                        value: 'masquer',
+                        child: Text(liste[i]['masque'] == true
+                            ? 'Afficher'
+                            : 'Masquer')),
+                    if (i > 0)
+                      const PopupMenuItem(
+                          value: 'monter', child: Text('Monter')),
+                    const PopupMenuItem(
+                        value: 'supprimer', child: Text('Supprimer')),
+                  ],
+                ),
+              ),
+            ),
+          if (estModifiee(categorie))
+            TextButton(
+              onPressed: () async {
+                if (await confirmer(context,
+                        'Remettre les fiches d’origine ? Tes changements de cette section seront effacés.') &&
+                    context.mounted) {
+                  await publier(
+                      context, 'solutions/${cleContenu(categorie)}', null);
+                }
+              },
+              child: const Text('Remettre les fiches d’origine'),
+            ),
+        ]);
+      });
+}
+
+class EditerFiche extends StatefulWidget {
+  final Map<String, Object>? fiche;
+  const EditerFiche(this.fiche, {super.key});
+  @override
+  State<EditerFiche> createState() => _EditerFicheState();
+}
+
+class _EditerFicheState extends State<EditerFiche> {
+  late final titre =
+      TextEditingController(text: widget.fiche?['titre'] as String? ?? '');
+  late final texte =
+      TextEditingController(text: widget.fiche?['texte'] as String? ?? '');
+  late final lien =
+      TextEditingController(text: widget.fiche?['lien'] as String? ?? '');
+  String erreur = '';
+
+  @override
+  void dispose() {
+    titre.dispose();
+    texte.dispose();
+    lien.dispose();
+    super.dispose();
+  }
+
+  void garder() {
+    final l = lien.text.trim();
+    if (titre.text.trim().isEmpty || texte.text.trim().isEmpty) {
+      setState(() => erreur = 'Le titre et les étapes sont obligatoires.');
+    } else if (l.isNotEmpty && !l.startsWith('https://')) {
+      setState(() => erreur = 'Le lien doit commencer par https://');
+    } else {
+      Navigator.pop(context, <String, Object>{
+        'titre': titre.text.trim(),
+        'texte': texte.text.trim(),
+        'lien': l,
+        'masque': widget.fiche?['masque'] == true,
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      Page(widget.fiche == null ? 'Nouvelle fiche' : 'Modifier la fiche', [
+        TextField(
+            controller: titre,
+            decoration: const InputDecoration(labelText: 'Titre')),
+        TextField(
+            controller: texte,
+            minLines: 6,
+            maxLines: null,
+            decoration: const InputDecoration(
+                labelText: 'Étapes (une par ligne)')),
+        TextField(
+            controller: lien,
+            decoration: const InputDecoration(
+                labelText: 'Lien (facultatif, https://…)')),
+        if (erreur.isNotEmpty)
+          Text(erreur, style: const TextStyle(color: Colors.orangeAccent)),
+        const SizedBox(height: 12),
+        FilledButton(onPressed: garder, child: const Text('Enregistrer')),
+      ]);
+}
+
+class GererTexte extends StatefulWidget {
+  final String nom, titre;
+  const GererTexte(this.nom, this.titre, {super.key});
+  @override
+  State<GererTexte> createState() => _GererTexteState();
+}
+
+class _GererTexteState extends State<GererTexte> {
+  late final champ = TextEditingController(
+      text: texteSite(widget.nom).isNotEmpty
+          ? texteSite(widget.nom)
+          : widget.nom == 'joindre'
+              ? joindreDefaut
+              : 'Chez RépareToi, nous pensons que tu peux régler toi-même tes problèmes informatiques de base, sans payer.\n\n'
+                  'Répare toi-même : des solutions simples, étape par étape, et gratuites.\n'
+                  'Apprends et évolue : chaque problème réglé t’aide à mieux comprendre tes appareils.\n'
+                  'Un technicien quand ça se complique : il est là pour les problèmes avancés.\n\n'
+                  'Ici, tu paies pour faire régler un vrai problème, pas pour un simple conseil.\n\n'
+                  'RépareToi est une production de RSL Informatique.');
+
+  @override
+  void dispose() {
+    champ.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Page(widget.titre, [
+        TextField(
+            controller: champ,
+            minLines: 10,
+            maxLines: null,
+            decoration: const InputDecoration(labelText: 'Texte affiché')),
+        const SizedBox(height: 12),
+        FilledButton(
+            onPressed: () => publier(
+                context, 'textes/${widget.nom}', champ.text.trim()),
+            child: const Text('Enregistrer')),
+        TextButton(
+            onPressed: () async {
+              final nav = Navigator.of(context);
+              if (await publier(context, 'textes/${widget.nom}', null)) {
+                nav.pop();
+              }
+            },
+            child: const Text('Remettre le texte d’origine')),
+      ]);
+}
+
+class GererPrix extends StatefulWidget {
+  const GererPrix({super.key});
+  @override
+  State<GererPrix> createState() => _GererPrixState();
+}
+
+class _GererPrixState extends State<GererPrix> {
+  late final prix = {
+    for (final e in forfaitsCredits.entries)
+      e.key: TextEditingController(text: '${e.value}'),
+  };
+  late final couts = [
+    for (final e in tarifsCredits.entries)
+      TextEditingController(text: '${e.value}'),
+  ];
+  String erreur = '';
+
+  @override
+  void dispose() {
+    for (final c in [...prix.values, ...couts]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> enregistrerPrix() async {
+    final tous = [...prix.values, ...couts]
+        .map((c) => int.tryParse(c.text.trim()) ?? 0);
+    if (tous.any((n) => n < 1 || n > 10000)) {
+      setState(() => erreur = 'Écris des nombres entiers plus grands que zéro.');
+      return;
+    }
+    setState(() => erreur = '');
+    await publier(context, 'prix', {
+      'forfaits': {
+        for (final e in prix.entries)
+          'f${e.key}': int.parse(e.value.text.trim()),
+      },
+      'tarifs': {
+        for (var i = 0; i < couts.length; i++)
+          't$i': int.parse(couts[i].text.trim()),
+      },
+    });
+  }
+
+  Widget nombre(TextEditingController c, String nom) => TextField(
+      controller: c,
+      keyboardType: TextInputType.number,
+      decoration: InputDecoration(labelText: nom));
+
+  @override
+  Widget build(BuildContext context) => Page('Prix et crédits', [
+        const Text('Prix des forfaits (en dollars)',
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        for (final e in prix.entries)
+          nombre(e.value, 'Forfait de ${e.key} crédits'),
+        const SizedBox(height: 16),
+        const Text('Coût de l’aide (en crédits)',
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        for (final (i, nom) in tarifsDefaut.keys.indexed)
+          nombre(couts[i], nom),
+        if (erreur.isNotEmpty)
+          Text(erreur, style: const TextStyle(color: Colors.orangeAccent)),
+        const SizedBox(height: 12),
+        FilledButton(
+            onPressed: enregistrerPrix, child: const Text('Enregistrer')),
+      ]);
 }
