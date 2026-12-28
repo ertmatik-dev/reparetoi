@@ -198,21 +198,10 @@ class Page extends StatelessWidget {
                 children: [
                   ...enfants,
                   if (adresses.containsKey(
-                      ModalRoute.of(context)?.settings.name)) ...[
+                          ModalRoute.of(context)?.settings.name) ||
+                      titre == 'RépareToi') ...[
                     const SizedBox(height: 16),
-                    TextButton.icon(
-                      icon: const Icon(Icons.link),
-                      label: const Text('Copier le lien de cette page'),
-                      onPressed: () async {
-                        final nom = ModalRoute.of(context)!.settings.name;
-                        final messages = ScaffoldMessenger.of(context);
-                        final base = Uri.base;
-                        await Clipboard.setData(ClipboardData(
-                            text: '${base.origin}${base.path}#$nom'));
-                        messages.showSnackBar(const SnackBar(
-                            content: Text('Lien copié. Tu peux le coller.')));
-                      },
-                    ),
+                    const BoutonPartager(),
                   ],
                   if (Navigator.canPop(context)) ...[
                     const SizedBox(height: 24),
@@ -227,6 +216,68 @@ class Page extends StatelessWidget {
                 ]),
           ),
         )),
+      );
+}
+
+// Partage la page affichée (ou le site, depuis l’accueil).
+class BoutonPartager extends StatelessWidget {
+  const BoutonPartager({super.key});
+
+  Future<void> partager(BuildContext context) async {
+    final nom = ModalRoute.of(context)?.settings.name;
+    final base = Uri.base;
+    final lien = adresses.containsKey(nom)
+        ? '${base.origin}${base.path}#$nom'
+        : '${base.origin}${base.path}';
+    final messages = ScaffoldMessenger.of(context);
+    const texte = 'Regarde ça sur RépareToi :';
+    final message = Uri.encodeComponent('$texte $lien');
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (c) {
+        Widget choix(IconData icone, String titre, VoidCallback action) =>
+            ListTile(
+              leading: Icon(icone),
+              title: Text(titre),
+              onTap: () {
+                Navigator.pop(c);
+                action();
+              },
+            );
+        return SafeArea(
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              choix(
+                  Icons.facebook,
+                  'Facebook',
+                  () => launchUrl(Uri.https('www.facebook.com',
+                      '/sharer/sharer.php', {'u': lien}))),
+              choix(
+                  Icons.email,
+                  'Courriel',
+                  () => launchUrl(Uri.parse(
+                      'mailto:?subject=RépareToi&body=$message'))),
+              choix(Icons.sms, 'Texto (sur cellulaire)',
+                  () => launchUrl(Uri.parse('sms:?&body=$message'))),
+              choix(Icons.link, 'Copier le lien', () async {
+                await Clipboard.setData(ClipboardData(text: lien));
+                messages.showSnackBar(const SnackBar(
+                    content: Text('Lien copié. Tu peux le coller.')));
+              }),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: FilledButton.tonalIcon(
+          icon: const Icon(Icons.share),
+          label: const Text('Partager'),
+          onPressed: () => partager(context),
+        ),
       );
 }
 
@@ -270,7 +321,6 @@ class Accueil extends StatelessWidget {
           ),
         ),
         const AvisCellulaire(),
-        const Actualites(),
         const Bonjour(),
         const BandeauAnnonce(),
         const BoutonsCompte(),
@@ -7800,97 +7850,6 @@ class _GererLogicielsState extends State<GererLogiciels> {
                   ),
                 )),
       ]);
-}
-
-// Nouvelles importantes, mises à jour par GitHub (actualites.yml).
-class Actualites extends StatefulWidget {
-  const Actualites({super.key});
-  @override
-  State<Actualites> createState() => _ActualitesState();
-}
-
-class _ActualitesState extends State<Actualites> {
-  static const adresse =
-      'https://raw.githubusercontent.com/ertmatik-dev/reparetoi/actualites/actualites.json';
-  List<Map<String, String>> liste = [];
-
-  @override
-  void initState() {
-    super.initState();
-    charger();
-  }
-
-  Future<void> charger() async {
-    try {
-      final r = await http.get(Uri.parse(adresse));
-      if (r.statusCode != 200) return;
-      final donnees = jsonDecode(utf8.decode(r.bodyBytes)) as List;
-      final lues = [
-        for (final a in donnees)
-          if ('${a['lien']}'.startsWith('https://cyber.gc.ca/'))
-            {
-              'titre': '${a['titre']}',
-              'lien': '${a['lien']}',
-              'date': '${a['date']}',
-            }
-      ];
-      if (mounted) setState(() => liste = lues);
-    } catch (_) {
-      // Sans nouvelles, la bannière reste simplement cachée.
-    }
-  }
-
-  void ouvrir() {
-    showDialog<void>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Actualités sécurité'),
-        content: SizedBox(
-          width: 480,
-          child: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              for (final a in liste)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(a['titre']!),
-                  subtitle: Text(a['date']!),
-                  trailing: const Icon(Icons.open_in_new),
-                  onTap: () => launchUrl(Uri.parse(a['lien']!)),
-                ),
-              const Text('Source : Centre canadien pour la cybersécurité',
-                  style: TextStyle(fontSize: 12)),
-            ]),
-          ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(c), child: const Text('Fermer')),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (liste.isEmpty) return const SizedBox.shrink();
-    return Card(
-      color: const Color(0xFF7C2D12),
-      child: ListTile(
-        leading: const Icon(Icons.newspaper, color: Colors.white),
-        title: Text(liste.first['titre']!,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-                color: Colors.white, fontWeight: FontWeight.bold)),
-        subtitle: Text(
-            liste.length > 1
-                ? 'Toucher pour voir les ${liste.length} nouvelles'
-                : 'Toucher pour en savoir plus',
-            style: const TextStyle(color: Colors.white70)),
-        onTap: ouvrir,
-      ),
-    );
-  }
 }
 
 // Message affiché sur cellulaire ou tablette, jusqu’à « J’ai compris ».
