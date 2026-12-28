@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
 
 // Copie l’adresse affichée dans Firebase, Realtime Database.
 const databaseUrl = 'https://reparetoi-50576-default-rtdb.firebaseio.com';
@@ -183,6 +184,7 @@ class Accueil extends StatelessWidget {
           Tuile('Demander de l’aide', Icons.support_agent),
           Tuile('Protéger vos données', Icons.shield),
         ]),
+        const Commanditaires(),
       ]);
 }
 
@@ -622,8 +624,8 @@ Future<void> ecrire(String sujet, String corps) => launchUrl(Uri.parse(
     '&body=${Uri.encodeComponent(corps)}'));
 
 class Formulaire extends StatefulWidget {
-  final String service;
-  const Formulaire(this.service, {super.key});
+  final String service, description;
+  const Formulaire(this.service, {this.description = '', super.key});
   @override
   State<Formulaire> createState() => _FormulaireState();
 }
@@ -632,7 +634,7 @@ class _FormulaireState extends State<Formulaire> {
   final nom = TextEditingController();
   final email = TextEditingController();
   final telephone = TextEditingController();
-  final texte = TextEditingController();
+  late final texte = TextEditingController(text: widget.description);
   bool surPlace = false, accord = false, enCours = false, envoye = false;
   String erreur = '';
   String moyen = 'Courriel';
@@ -1493,6 +1495,13 @@ class BandeauTech extends StatelessWidget {
           title: Text(dispo
               ? 'Technicien disponible'
               : 'Laisse ta demande, nous répondrons plus tard'),
+          trailing: dispo
+              ? null
+              : FilledButton.tonal(
+                  onPressed: () => aller(
+                      context, const Formulaire('Question générale')),
+                  child: const Text('Créer ma demande'),
+                ),
         );
       },
     );
@@ -1617,7 +1626,8 @@ Future<void> sauverProfil(String uid, String nom, String email,
         .set({'nom': nom, 'email': email, 'role': role, 'actif': true});
 
 class Compte extends StatefulWidget {
-  const Compte({super.key});
+  final bool creation;
+  const Compte({this.creation = false, super.key});
   @override
   State<Compte> createState() => _CompteState();
 }
@@ -1626,7 +1636,8 @@ class _CompteState extends State<Compte> {
   final nom = TextEditingController();
   final email = TextEditingController();
   final passe = TextEditingController();
-  bool inscription = false, accord = false;
+  late bool inscription = widget.creation;
+  bool accord = false;
   String message = '';
 
   @override
@@ -1842,6 +1853,8 @@ class PanelAdmin extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Page('Panneau admin', [
         option(context, Icons.people, 'Utilisateurs', const Utilisateurs()),
+        option(context, Icons.handshake, 'Commanditaires',
+            const GererCommanditaires()),
         option(context, Icons.computer, 'Ordinateurs des clients',
             const OrdisEquipe()),
         option(context, Icons.event, 'Rendez-vous des clients',
@@ -2647,46 +2660,147 @@ class Recherche extends StatefulWidget {
 }
 
 class _RechercheState extends State<Recherche> {
-  static const mots = {
-    'Internet / Wi-Fi': 'internet wifi wi-fi réseau modem routeur',
-    'Imprimante': 'imprimante impression imprime cartouche encre',
-    'Ordinateur lent': 'ordinateur lent gèle disque ssd',
-    'Virus / piratage': 'virus piratage pirate arnaque publicité',
-    'Installation': 'installation installer pilote imprimante réseau',
-    'Formation': 'formation apprendre cours',
-  };
+  final saisie = TextEditingController();
   String q = '';
 
   @override
+  void dispose() {
+    saisie.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final r = q.trim().toLowerCase();
+    final demandes = motsCherches(q);
+    final trouves = demandes.isEmpty ? <Resultat>[] : chercher(demandes);
     return Column(children: [
       TextField(
+        controller: saisie,
         onChanged: (v) => setState(() => q = v),
         decoration: const InputDecoration(
             labelText: 'Quel est ton problème ?',
             prefixIcon: Icon(Icons.search),
             border: OutlineInputBorder()),
       ),
-      if (r.length > 2) ...[
-        for (final m in mots.entries)
-          if (m.value.contains(r))
-            option(context, Icons.build, m.key,
-                m.key == 'Formation' ? const Formation() : Solutions(m.key)),
-        for (final t in topWindows)
-          if (t.titre.toLowerCase().contains(r))
-            Card(
-              child: ExpansionTile(
-                title: Text(t.titre),
-                childrenPadding: const EdgeInsets.all(12),
-                children: [Text(t.texte)],
-              ),
-            ),
-        option(context, Icons.support_agent, 'Demander de l’aide',
-            const Contact('Question générale')),
+      if (demandes.isNotEmpty) ...[
+        for (final r in trouves)
+          option(context, r.icone, r.titre, r.page()),
+        if (trouves.isEmpty)
+          const Padding(
+              padding: EdgeInsets.all(8),
+              child: Text(
+                  'Nous n’avons pas encore la réponse à ce problème dans le site.')),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          icon: const Icon(Icons.edit_note),
+          label: Text(trouves.isEmpty
+              ? 'Ouvrir une demande pour ce problème'
+              : 'Ce n’est pas ça ? Ouvrir une demande'),
+          onPressed: () => aller(context,
+              Formulaire('Question générale', description: q.trim())),
+        ),
       ],
     ]);
   }
+}
+
+class Resultat {
+  final String titre, cles, texte;
+  final IconData icone;
+  final Widget Function() page;
+  const Resultat(this.titre, this.icone, this.page,
+      {this.cles = '', this.texte = ''});
+}
+
+String simplifier(String t) {
+  const avec = 'àâäéèêëîïôöùûüç';
+  const sans = 'aaaeeeeiioouuuc';
+  var r = t.toLowerCase();
+  for (var i = 0; i < avec.length; i++) {
+    r = r.replaceAll(avec[i], sans[i]);
+  }
+  return r.replaceAll(RegExp('[^a-z0-9]+'), ' ').trim();
+}
+
+// Retire les petits mots qui ne décrivent pas le problème.
+List<String> motsCherches(String q) {
+  const vides = {
+    'mon', 'mes', 'ton', 'les', 'des', 'une', 'est', 'sont', 'pas', 'plus',
+    'que', 'qui', 'quoi', 'comment', 'pourquoi', 'avec', 'sans', 'pour',
+    'sur', 'dans', 'fait', 'faire', 'peux', 'veux', 'marche', 'fonctionne',
+    'probleme', 'aide', 'jai', 'suis', 'tres', 'trop', 'bien', 'quand',
+    'depuis', 'ordi', 'ordinateur', 'capable', 'rien', 'tout', 'elle',
+  };
+  return [
+    for (final m in simplifier(q).split(' '))
+      if (m.length > 2 && !vides.contains(m)) m
+  ];
+}
+
+List<Resultat> contenu() => [
+      for (final (nom, cles) in const [
+        ('Internet / Wi-Fi', 'internet wifi wi-fi réseau modem routeur connexion'),
+        ('Imprimante', 'imprimante impression imprime imprimer'),
+        ('Ordinateur lent', 'lent lenteur gèle fige rame disque ssd démarre'),
+        ('Virus / piratage', 'virus piratage piraté pirate arnaque publicité popup'),
+        ('Installation', 'installation installer pilote driver brancher'),
+      ])
+        Resultat(nom, Icons.build, () => Solutions(nom),
+            cles: cles,
+            texte: (solutions[nom] ?? const <Solution>[])
+                .map((x) => '${x.titre} ${x.texte}')
+                .join(' ')),
+      for (final t in topWindows)
+        Resultat(t.titre, Icons.window, () => const TopWindows(),
+            texte: t.texte),
+      for (final a in astuces)
+        Resultat(a.titre, Icons.lightbulb, () => const Astuces(),
+            texte: a.texte),
+      for (final f in Donnees.fiches)
+        Resultat(f.$2, f.$1, () => const Donnees(), texte: f.$3),
+      for (final c in coursFacebook)
+        Resultat(c.titre, Icons.school, () => const Formation(),
+            texte: c.texte),
+      for (final c in cours2fa)
+        Resultat(c.titre, Icons.school, () => const Formation(),
+            texte: c.texte),
+      for (final c in coursVpn)
+        Resultat(c.titre, Icons.vpn_lock, () => const Formation(vpn: true),
+            cles: 'vpn', texte: c.texte),
+      Resultat('Choisir son routeur', Icons.router, () => const Routeur(),
+          cles: 'routeur wifi signal vitesse mesh'),
+      Resultat('Test de vitesse', Icons.network_check,
+          () => const TestVitesse(), cles: 'vitesse débit test internet lent'),
+      Resultat('Trouver ma cartouche', Icons.format_color_fill,
+          () => const Cartouche(), cles: 'cartouche encre toner'),
+      Resultat('C’est quoi mon ordi ?', Icons.info, () => const MonOrdi(),
+          cles: 'specs processeur mémoire ram modèle espace'),
+      Resultat('État des réseaux', Icons.cell_tower, () => const Reseaux(),
+          cles: 'panne videotron bell telus rogers fizz cogeco koodo virgin'),
+    ];
+
+// Tous les mots doivent être présents (début de mot). Le titre compte plus.
+List<Resultat> chercher(List<String> mots) {
+  // « imprime », « imprimante » et « impression » partagent leur début.
+  String racine(String m) => m.length > 6 ? m.substring(0, 6) : m;
+  bool contient(String zone, String m) =>
+      ' ${simplifier(zone)}'.contains(' ${racine(m)}');
+  final notes = <(int, Resultat)>[];
+  for (final r in contenu()) {
+    var note = 0, manque = false;
+    for (final m in mots) {
+      if (contient('${r.titre} ${r.cles}', m)) {
+        note += 3;
+      } else if (contient(r.texte, m)) {
+        note += 1;
+      } else {
+        manque = true;
+      }
+    }
+    if (!manque) notes.add((note, r));
+  }
+  notes.sort((a, b) => b.$1.compareTo(a.$1));
+  return [for (final n in notes.take(5)) n.$2];
 }
 
 class Contact extends StatelessWidget {
@@ -4320,7 +4434,7 @@ class Donnees extends StatelessWidget {
 }
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
-const nouveautes = <String>{'Ordinateurs des clients'};
+const nouveautes = <String>{'Commanditaires'};
 
 class Nouveau extends StatelessWidget {
   const Nouveau({super.key});
@@ -4395,6 +4509,18 @@ class BoutonsCompte extends StatelessWidget {
         equipe || !valide ? const Compte() : const MonDossier());
   }
 
+  // Côte à côte, ou l’un sous l’autre sur un petit écran.
+  Widget deux(BuildContext context, Widget a, Widget b) =>
+      MediaQuery.sizeOf(context).width < 380
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [a, const SizedBox(height: 8), b])
+          : Row(children: [
+              Expanded(child: a),
+              const SizedBox(width: 12),
+              Expanded(child: b),
+            ]);
+
   @override
   Widget build(BuildContext context) {
     final style = FilledButton.styleFrom(minimumSize: const Size(0, 52));
@@ -4402,13 +4528,20 @@ class BoutonsCompte extends StatelessWidget {
       stream: firebaseOk ? FirebaseAuth.instance.authStateChanges() : null,
       builder: (context, snap) {
         if (monUid() == null) {
-          return FilledButton.icon(
-            style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(52)),
+          final entrer = FilledButton.icon(
+            style: style,
             icon: const Icon(Icons.login),
             label: const Text('Connexion'),
             onPressed: () => aller(context, const Compte()),
           );
+          final creer = OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
+            icon: const Icon(Icons.person_add),
+            label: const Text('Créer un compte'),
+            onPressed: () =>
+                aller(context, const Compte(creation: true)),
+          );
+          return deux(context, entrer, creer);
         }
         final compte = FilledButton.icon(
           style: style,
@@ -4422,16 +4555,7 @@ class BoutonsCompte extends StatelessWidget {
           label: const Text('Déconnexion'),
           onPressed: deconnecter,
         );
-        if (MediaQuery.sizeOf(context).width < 380) {
-          return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [compte, const SizedBox(height: 8), sortie]);
-        }
-        return Row(children: [
-          Expanded(child: compte),
-          const SizedBox(width: 12),
-          Expanded(child: sortie),
-        ]);
+        return deux(context, compte, sortie);
       },
     );
   }
@@ -5343,5 +5467,183 @@ class _OrdisEquipeState extends State<OrdisEquipe> {
             return Column(children: cartes);
           },
         ),
+      ]);
+}
+
+Widget logoCommanditaire(DataSnapshot d) {
+  try {
+    return Image.memory(base64Decode(valeur(d, 'logo')),
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+        errorBuilder: (_, __, ___) => Text(valeur(d, 'nom')));
+  } catch (_) {
+    return Text(valeur(d, 'nom'));
+  }
+}
+
+// Section au bas de l’accueil ; rien ne s’affiche sans commanditaire.
+class Commanditaires extends StatelessWidget {
+  const Commanditaires({super.key});
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: base('sponsors').onValue,
+      builder: (context, snap) {
+        final liste = snap.data?.snapshot.children.toList() ?? [];
+        if (liste.isEmpty) return const SizedBox.shrink();
+        return Column(children: [
+          const Divider(height: 40),
+          const Text('Nos commanditaires',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 12),
+          Wrap(
+              spacing: 16,
+              runSpacing: 16,
+              alignment: WrapAlignment.center,
+              children: [
+                for (final d in liste)
+                  Tooltip(
+                    message: valeur(d, 'nom'),
+                    child: Material(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () =>
+                            launchUrl(Uri.parse(valeur(d, 'lien'))),
+                        child: Container(
+                          width: 150,
+                          height: 90,
+                          padding: const EdgeInsets.all(8),
+                          alignment: Alignment.center,
+                          child: logoCommanditaire(d),
+                        ),
+                      ),
+                    ),
+                  ),
+              ]),
+        ]);
+      },
+    );
+  }
+}
+
+class GererCommanditaires extends StatefulWidget {
+  const GererCommanditaires({super.key});
+  @override
+  State<GererCommanditaires> createState() => _GererCommanditairesState();
+}
+
+class _GererCommanditairesState extends State<GererCommanditaires> {
+  final nom = TextEditingController();
+  final lien = TextEditingController();
+  Uint8List? image;
+  String message = '';
+  bool enCours = false;
+
+  @override
+  void dispose() {
+    nom.dispose();
+    lien.dispose();
+    super.dispose();
+  }
+
+  Future<void> choisir() async {
+    try {
+      // L’image est réduite avant l’envoi.
+      final f = await ImagePicker().pickImage(
+          source: ImageSource.gallery,
+          maxWidth: 400,
+          maxHeight: 400,
+          imageQuality: 85);
+      if (f == null) return;
+      final octets = await f.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        if (octets.length > 200000) {
+          message = 'Image trop lourde. Choisis un logo plus petit.';
+        } else {
+          image = octets;
+          message = '';
+        }
+      });
+    } catch (e) {
+      if (mounted) setState(() => message = 'Image non lue : $e');
+    }
+  }
+
+  Future<void> ajouter() async {
+    var url = lien.text.trim();
+    if (url.isNotEmpty && !url.startsWith('http')) url = 'https://$url';
+    if (nom.text.trim().isEmpty ||
+        image == null ||
+        !url.startsWith('https://')) {
+      setState(() => message =
+          'Écris le nom, choisis le logo et colle le lien (https://…).');
+      return;
+    }
+    setState(() => enCours = true);
+    try {
+      await base('sponsors').push().set({
+        'nom': nom.text.trim(),
+        'lien': url,
+        'logo': base64Encode(image!),
+      });
+      nom.clear();
+      lien.clear();
+      image = null;
+      message = 'Commanditaire ajouté ✔';
+    } catch (e) {
+      message = 'L’ajout a échoué. Vérifie les règles Firebase. ($e)';
+    }
+    if (mounted) setState(() => enCours = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Commanditaires', [
+        TextField(
+            controller: nom,
+            maxLength: 60,
+            decoration:
+                const InputDecoration(labelText: 'Nom du commanditaire')),
+        TextField(
+            controller: lien,
+            decoration: const InputDecoration(
+                labelText: 'Lien de sa page Facebook',
+                hintText: 'https://www.facebook.com/…')),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+            icon: const Icon(Icons.image),
+            label: const Text('Choisir le logo'),
+            onPressed: choisir),
+        if (image != null)
+          Padding(
+              padding: const EdgeInsets.all(8),
+              child: Image.memory(image!, height: 90)),
+        FilledButton(
+            onPressed: enCours ? null : ajouter,
+            child: const Text('Ajouter')),
+        if (message.isNotEmpty) Text(message, textAlign: TextAlign.center),
+        const Divider(height: 32),
+        elements(
+            'sponsors',
+            'Aucun commanditaire.',
+            (d) => Card(
+                  child: ListTile(
+                    leading: Container(
+                        width: 56,
+                        height: 56,
+                        color: Colors.white,
+                        child: logoCommanditaire(d)),
+                    title: Text(valeur(d, 'nom')),
+                    subtitle: Text(valeur(d, 'lien')),
+                    trailing: IconButton(
+                        tooltip: 'Retirer',
+                        icon: const Icon(Icons.delete),
+                        onPressed: () =>
+                            tenter(context, () => d.ref.remove())),
+                  ),
+                )),
       ]);
 }
