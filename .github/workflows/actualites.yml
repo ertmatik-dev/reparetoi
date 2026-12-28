@@ -1,0 +1,59 @@
+name: Actualites informatiques
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  actualites:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Lire les alertes du Centre pour la cybersecurite
+        run: |
+          mkdir sortie
+          cat > lire.py <<'PY'
+          import datetime, json, urllib.request
+          import xml.etree.ElementTree as ET
+          URL = 'https://cyber.gc.ca/api/cccs/atom/v1/get?feed=alerts_advisories&lang=fr'
+          POPULAIRES = ('microsoft', 'apple', 'google chrome', 'android', 'mozilla')
+          demande = urllib.request.Request(URL, headers={'User-Agent': 'RepareToi actualites'})
+          racine = ET.fromstring(urllib.request.urlopen(demande, timeout=60).read())
+          ns = {'a': 'http://www.w3.org/2005/Atom'}
+          maintenant = datetime.datetime.now(datetime.timezone.utc)
+          alertes, bulletins = [], []
+          for e in racine.findall('a:entry', ns):
+              titre = (e.findtext('a:title', '', ns) or '').strip()
+              lien = e.find('a:link', ns)
+              lien = lien.get('href', '') if lien is not None else ''
+              date = (e.findtext('a:updated', '', ns) or '')[:10]
+              if not titre or not lien.startswith('https://cyber.gc.ca/') or not date:
+                  continue
+              age = (maintenant.date() - datetime.date.fromisoformat(date)).days
+              article = {'titre': titre, 'lien': lien, 'date': date}
+              if '/alertes-avis/al2' in lien and age <= 30:
+                  alertes.append(article)
+              elif age <= 7 and any(m in titre.lower() for m in POPULAIRES):
+                  bulletins.append(article)
+          tri = lambda liste: sorted(liste, key=lambda x: x['date'], reverse=True)
+          choix = (tri(alertes)[:3] + tri(bulletins))[:5]
+          with open('sortie/actualites.json', 'w', encoding='utf-8') as f:
+              json.dump(choix, f, ensure_ascii=False, indent=1)
+          print(len(choix), 'nouvelle(s)')
+          for a in choix:
+              print(a['date'], a['titre'])
+          PY
+          python3 lire.py
+      - name: Publier le fichier dans la branche actualites
+        env:
+          JETON: ${{ github.token }}
+        run: |
+          cd sortie
+          git init -q -b actualites
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add actualites.json
+          git commit -qm "Actualites a jour"
+          git push -qf "https://x-access-token:${JETON}@github.com/${{ github.repository }}" actualites
