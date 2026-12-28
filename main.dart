@@ -110,6 +110,7 @@ class Page extends StatelessWidget {
                     const Text('Version $version',
                         style: TextStyle(fontSize: 11, color: Colors.white70)),
                     const AccesEquipe(),
+                    const PastilleCredits(),
                   ]))
                 : Text(titre)),
         floatingActionButton:
@@ -240,7 +241,8 @@ class Groupe extends StatelessWidget {
 class Tuile extends StatelessWidget {
   final String nom;
   final IconData icone;
-  const Tuile(this.nom, this.icone, {super.key});
+  final Widget? page;
+  const Tuile(this.nom, this.icone, {super.key, this.page});
 
   @override
   Widget build(BuildContext context) =>
@@ -269,7 +271,8 @@ class Tuile extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(22),
           onTap: () => aller(context,
-              nom == 'Protéger vos données'
+              page ??
+              (nom == 'Protéger vos données'
                   ? const Donnees()
                   : nom == 'Conseils des techniciens'
                   ? const Conseils()
@@ -291,7 +294,7 @@ class Tuile extends StatelessWidget {
                   ? const Astuces()
                   : nom == 'Top 10 Windows'
                       ? const TopWindows()
-                      : Solutions(nom)),
+                      : Solutions(nom))),
           child: LayoutBuilder(
             builder: (context, place) => Padding(
               padding: const EdgeInsets.all(8),
@@ -1935,25 +1938,25 @@ class PanelAdmin extends StatelessWidget {
   const PanelAdmin({super.key});
   @override
   Widget build(BuildContext context) => Page('Panneau admin', [
-        option(context, Icons.people, 'Utilisateurs', const Utilisateurs()),
-        option(context, Icons.toll, 'Crédits', const GererCredits()),
-        option(context, Icons.handshake, 'Commanditaires',
-            const GererCommanditaires()),
-        option(context, Icons.computer, 'Ordinateurs des clients',
-            const OrdisEquipe()),
-        option(context, Icons.event, 'Rendez-vous des clients',
-            const RendezVousEquipe()),
-        option(context, Icons.campaign, 'Bannière « À savoir »',
-            const AnnonceAdmin()),
-        option(context, Icons.chat, 'Messagerie',
-            const Conversations()),
-        option(context, Icons.update, 'Infos du jour', const InfosAdmin()),
-        option(context, Icons.tips_and_updates, 'Fiches « Apprendre »',
-            const Conseils()),
-        option(context, Icons.inbox, 'Demandes des clients',
-            const Demandes()),
-        option(context, Icons.engineering, 'Candidatures de technicien',
-            const Candidatures()),
+        grille(const [
+          Tuile('Demandes des clients', Icons.inbox, page: Demandes()),
+          Tuile('Messagerie', Icons.chat, page: Conversations()),
+          Tuile('Rendez-vous des clients', Icons.event,
+              page: RendezVousEquipe()),
+          Tuile('Ordinateurs des clients', Icons.computer,
+              page: OrdisEquipe()),
+          Tuile('Utilisateurs', Icons.people, page: Utilisateurs()),
+          Tuile('Crédits', Icons.toll, page: GererCredits()),
+          Tuile('Candidatures de technicien', Icons.engineering,
+              page: Candidatures()),
+          Tuile('Commanditaires', Icons.handshake,
+              page: GererCommanditaires()),
+          Tuile('Bannière « À savoir »', Icons.campaign,
+              page: AnnonceAdmin()),
+          Tuile('Infos du jour', Icons.update, page: InfosAdmin()),
+          Tuile('Fiches « Apprendre »', Icons.tips_and_updates,
+              page: Conseils()),
+        ]),
       ]);
 }
 
@@ -2026,6 +2029,21 @@ class Utilisateurs extends StatelessWidget {
                                 context: context, builder: (_) => Fiche(d)),
                           ),
                         ),
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(Icons.toll, size: 20),
+                              const SizedBox(width: 6),
+                              SoldeCredits(d.key!),
+                              const SizedBox(width: 12),
+                              Flexible(
+                                child: FilledButton.tonal(
+                                  onPressed: () => ajusterCredits(context,
+                                      d.key!, '${d.child('nom').value}', 1),
+                                  child: const Text('Ajouter des crédits'),
+                                ),
+                              ),
+                            ]),
                         TextButton.icon(
                           icon: const Icon(Icons.mail),
                           label: const Text('Dossier et messages'),
@@ -6443,68 +6461,6 @@ class _GererCreditsState extends State<GererCredits> {
   late final flux = base('users').onValue;
   String cherche = '';
 
-  Future<void> ajuster(String uid, String nom, int signe) async {
-    final montant = TextEditingController(text: '10');
-    final motif = TextEditingController();
-    final messages = ScaffoldMessenger.of(context);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(
-            '${signe > 0 ? 'Ajouter des crédits à' : 'Retirer des crédits à'} $nom'),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(
-                controller: montant,
-                keyboardType: TextInputType.number,
-                decoration:
-                    const InputDecoration(labelText: 'Nombre de crédits')),
-            TextField(
-                controller: motif,
-                maxLength: 80,
-                decoration: const InputDecoration(
-                    labelText: 'Raison (visible par le client)')),
-          ]),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: const Text('Annuler')),
-          FilledButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: const Text('Confirmer')),
-        ],
-      ),
-    );
-    final n = int.tryParse(montant.text.trim()) ?? 0;
-    final raison = motif.text.trim();
-    if (ok != true) return;
-    if (n < 1 || n > 1000) {
-      messages.showSnackBar(const SnackBar(
-          content: Text('Écris un nombre entre 1 et 1000.')));
-      return;
-    }
-    try {
-      final d = DateTime.now();
-      final id = base('credits/$uid/historique').push().key;
-      await base('credits/$uid').update({
-        'solde': ServerValue.increment(n * signe),
-        'historique/$id': {
-          'montant': n * signe,
-          'motif': raison.isNotEmpty
-              ? raison
-              : (signe > 0 ? 'Ajout par l’équipe' : 'Retrait par l’équipe'),
-          'date': '${d.day}/${d.month}/${d.year}',
-          'par': FirebaseAuth.instance.currentUser?.uid,
-        },
-      });
-      messages.showSnackBar(SnackBar(content: Text('Fait pour $nom ✔')));
-    } catch (_) {
-      messages.showSnackBar(const SnackBar(
-          content: Text('Impossible : solde insuffisant ou accès refusé.')));
-    }
-  }
-
   @override
   Widget build(BuildContext context) => Page('Crédits', [
         TextField(
@@ -6541,14 +6497,14 @@ class _GererCreditsState extends State<GererCredits> {
                       IconButton(
                         tooltip: 'Retirer des crédits',
                         icon: const Icon(Icons.remove_circle_outline),
-                        onPressed: () => ajuster(
-                            d.key!, '${d.child('nom').value}', -1),
+                        onPressed: () => ajusterCredits(
+                            context, d.key!, '${d.child('nom').value}', -1),
                       ),
                       IconButton(
                         tooltip: 'Ajouter des crédits',
                         icon: const Icon(Icons.add_circle),
-                        onPressed: () => ajuster(
-                            d.key!, '${d.child('nom').value}', 1),
+                        onPressed: () => ajusterCredits(
+                            context, d.key!, '${d.child('nom').value}', 1),
                       ),
                     ]),
                   ),
@@ -6664,4 +6620,108 @@ class _AjouterCreditsState extends State<AjouterCredits> {
           );
         },
       );
+}
+
+Future<void> ajusterCredits(
+    BuildContext context, String uid, String nom, int signe) async {
+  final montant = TextEditingController(text: '10');
+  final motif = TextEditingController();
+  final messages = ScaffoldMessenger.of(context);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(
+          '${signe > 0 ? 'Ajouter des crédits à' : 'Retirer des crédits à'} $nom'),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+              controller: montant,
+              keyboardType: TextInputType.number,
+              decoration:
+                  const InputDecoration(labelText: 'Nombre de crédits')),
+          TextField(
+              controller: motif,
+              maxLength: 80,
+              decoration: const InputDecoration(
+                  labelText: 'Raison (visible par le client)')),
+        ]),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Annuler')),
+        FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Confirmer')),
+      ],
+    ),
+  );
+  final n = int.tryParse(montant.text.trim()) ?? 0;
+  final raison = motif.text.trim();
+  if (ok != true) return;
+  if (n < 1 || n > 1000) {
+    messages.showSnackBar(const SnackBar(
+        content: Text('Écris un nombre entre 1 et 1000.')));
+    return;
+  }
+  try {
+    final d = DateTime.now();
+    final id = base('credits/$uid/historique').push().key;
+    await base('credits/$uid').update({
+      'solde': ServerValue.increment(n * signe),
+      'historique/$id': {
+        'montant': n * signe,
+        'motif': raison.isNotEmpty
+            ? raison
+            : (signe > 0 ? 'Ajout par l’équipe' : 'Retrait par l’équipe'),
+        'date': '${d.day}/${d.month}/${d.year}',
+        'par': FirebaseAuth.instance.currentUser?.uid,
+      },
+    });
+    messages.showSnackBar(SnackBar(content: Text('Fait pour $nom ✔')));
+  } catch (_) {
+    messages.showSnackBar(const SnackBar(
+        content: Text('Impossible : solde insuffisant ou accès refusé.')));
+  }
+}
+
+// Solde du client, affiché à côté du logo dans l’accueil.
+class PastilleCredits extends StatelessWidget {
+  const PastilleCredits({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, _) {
+        final uid = monUid();
+        if (uid == null) return const SizedBox.shrink();
+        return FutureBuilder<bool>(
+          key: ValueKey('client $uid'),
+          future: estUnClient(),
+          builder: (context, client) {
+            if (client.data != true) return const SizedBox.shrink();
+            return StreamBuilder(
+              key: ValueKey('solde $uid'),
+              stream: base('credits/$uid/solde').onValue,
+              builder: (context, snap) {
+                if (!snap.hasData) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    avatar: const Icon(Icons.toll, size: 18),
+                    label:
+                        Text('${snap.data!.snapshot.value ?? 0} crédits'),
+                    onPressed: () => aller(context, const MonDossier()),
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
 }
