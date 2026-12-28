@@ -1341,10 +1341,41 @@ class _TestVitesseState extends State<TestVitesse> {
     return total * 8 / t.elapsedMicroseconds;
   }
 
+  String fournisseur = '';
+  String note = '';
+
+  // Membre connecté : le résultat est ajouté à son compte.
+  Future<void> enregistrer(
+      double reception, double envoi, int delai, bool complet) async {
+    final uid = monUid();
+    if (uid == null) return;
+    final appareil = defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS
+        ? 'Cellulaire ou tablette'
+        : 'Ordinateur';
+    var texte = 'Résultat ajouté à ton compte. Les techniciens peuvent le voir.';
+    try {
+      await base('dossier/$uid/vitesse').push().set({
+        'date': ServerValue.timestamp,
+        'reception': double.parse(reception.toStringAsFixed(1)),
+        'envoi': double.parse(envoi.toStringAsFixed(1)),
+        'delai': delai,
+        'test': complet ? 'Complet' : 'Léger',
+        'appareil': appareil,
+        if (fournisseur.isNotEmpty) 'fournisseur': fournisseur,
+      });
+    } catch (_) {
+      texte = 'Le résultat n’a pas pu être ajouté à ton compte.';
+    }
+    if (mounted) setState(() => note = texte);
+  }
+
   Future<void> tester(bool complet) async {
     setState(() {
       enCours = true;
       resultat = '';
+      note = '';
+      fournisseur = '';
     });
     final client = http.Client();
     try {
@@ -1354,6 +1385,10 @@ class _TestVitesseState extends State<TestVitesse> {
             .timeout(const Duration(seconds: 10));
         final j = jsonDecode(utf8.decode(rep.bodyBytes));
         if (j['success'] != true) throw Exception('ip');
+        fournisseur = '${j['connection']?['isp'] ?? ''}';
+        if (fournisseur.length > 100) {
+          fournisseur = fournisseur.substring(0, 100);
+        }
         reseau = 'Adresse IP : ${j['ip']}\n'
             'Fournisseur : ${j['connection']?['isp'] ?? 'inconnu'}';
       } catch (_) {
@@ -1377,6 +1412,7 @@ class _TestVitesseState extends State<TestVitesse> {
           'Téléchargement : ${reception.toStringAsFixed(1)} Mb/s\n'
           'Envoi : ${envoi.toStringAsFixed(1)} Mb/s\n'
           'Temps de réponse : environ $delai ms');
+      await enregistrer(reception, envoi, delai, complet);
     } catch (_) {
       if (mounted) {
         setState(() => resultat =
@@ -1398,6 +1434,17 @@ class _TestVitesseState extends State<TestVitesse> {
         Text(resultat,
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.headlineSmall),
+        if (note.isNotEmpty) Text(note, textAlign: TextAlign.center),
+        SelonMembre((membre) {
+          final uid = monUid();
+          return uid == null
+              ? const SizedBox.shrink()
+              : TextButton.icon(
+                  icon: const Icon(Icons.history),
+                  label: const Text('Voir mes tests de vitesse'),
+                  onPressed: () => aller(context, TestsVitesse(uid)),
+                );
+        }),
         const SizedBox(height: 16),
         const Text(
             'Test complet : sur une connexion rapide, il peut utiliser plus de 1 Go. Ne l’utilise pas sur les données cellulaires.',
@@ -1418,6 +1465,90 @@ class _TestVitesseState extends State<TestVitesse> {
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12)),
       ]);
+}
+
+String texteTest(DataSnapshot t) {
+  final v = t.child('date').value;
+  var quand = '';
+  if (v is int) {
+    final d = DateTime.fromMillisecondsSinceEpoch(v);
+    String n(int x) => x.toString().padLeft(2, '0');
+    quand = '${d.year}-${n(d.month)}-${n(d.day)} à ${d.hour} h ${n(d.minute)}';
+  }
+  final fournisseur = '${t.child('fournisseur').value ?? ''}';
+  return '$quand\n'
+      'Téléchargement : ${t.child('reception').value} Mb/s · '
+      'Envoi : ${t.child('envoi').value} Mb/s · '
+      'Réponse : ${t.child('delai').value} ms\n'
+      'Test ${'${t.child('test').value}'.toLowerCase()} · ${t.child('appareil').value}'
+      '${fournisseur.isEmpty ? '' : ' · $fournisseur'}';
+}
+
+// Les 20 derniers tests d’un membre, le plus récent en haut.
+class TestsVitesse extends StatefulWidget {
+  final String uid;
+  const TestsVitesse(this.uid, {super.key});
+  @override
+  State<TestsVitesse> createState() => _TestsVitesseState();
+}
+
+class _TestsVitesseState extends State<TestsVitesse> {
+  late final flux = base('dossier/${widget.uid}/vitesse').limitToLast(20).onValue;
+
+  @override
+  Widget build(BuildContext context) => Page('Tests de vitesse', [
+        StreamBuilder(
+          stream: flux,
+          builder: (context, snap) {
+            if (snap.hasError) return const Text('Accès refusé.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final liste =
+                snap.data!.snapshot.children.toList().reversed.toList();
+            if (liste.isEmpty) {
+              return const Text('Aucun test enregistré pour le moment.');
+            }
+            return Column(children: [
+              for (final t in liste)
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.network_check),
+                    title: Text(texteTest(t)),
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ]);
+}
+
+// Sur un ticket : le test le plus récent du client.
+class DernierTest extends StatefulWidget {
+  final String uid;
+  const DernierTest(this.uid, {super.key});
+  @override
+  State<DernierTest> createState() => _DernierTestState();
+}
+
+class _DernierTestState extends State<DernierTest> {
+  late final flux = base('dossier/${widget.uid}/vitesse').limitToLast(1).onValue;
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+        stream: flux,
+        builder: (context, snap) {
+          final liste = snap.data?.snapshot.children.toList() ?? [];
+          if (liste.isEmpty) return const SizedBox.shrink();
+          return Card(
+            child: ListTile(
+              leading: const Icon(Icons.network_check),
+              title: const Text('Dernier test de vitesse du client'),
+              subtitle: Text(texteTest(liste.last)),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => aller(context, TestsVitesse(widget.uid)),
+            ),
+          );
+        },
+      );
 }
 
 class MonOrdi extends StatefulWidget {
@@ -1666,6 +1797,7 @@ const texteConfidentialite = Text('POLITIQUE DE CONFIDENTIALITÉ\n\n'
             'Responsable des renseignements personnels : $responsable, $courriel.\n\n'
             'Ce que nous recueillons : ton nom, ton courriel ou téléphone, la description du problème et les solutions consultées, seulement quand tu envoies une demande.\n\n'
             'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
+            'Tests de vitesse : si tu es connecté, la date, les résultats, le type d’appareil et ton fournisseur internet sont ajoutés à ton compte et visibles par les techniciens. Ton adresse IP n’est pas enregistrée.\n\n'
             'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis, les propositions de contenu, les appareils et les specs d’ordinateur envoyées par l’outil, rendez-vous, rapports et factures, et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
@@ -2827,6 +2959,7 @@ class _FicheTicketState extends State<FicheTicket> {
                             onPressed: () => ecrireAuClient(context, uid)),
                       ),
                     ),
+                    DernierTest(uid),
                     const Text('État'),
                     Wrap(spacing: 8, children: [
                       for (final v in statutsTicket)
@@ -5156,6 +5289,8 @@ class _MonDossierState extends State<MonDossier> {
         option(context, Icons.computer, 'C’est quoi mon ordi ?',
             const MonOrdi()),
         option(context, Icons.event, 'Mes rendez-vous', const RendezVous()),
+        option(context, Icons.network_check, 'Mes tests de vitesse',
+            TestsVitesse(uid)),
         option(context, Icons.build_circle, 'Rappels d’entretien',
             const Rappels()),
         option(context, Icons.payments, 'Mes factures', MesFactures(uid)),
@@ -6921,6 +7056,8 @@ class DossierClient extends StatelessWidget {
         option(context, Icons.devices, 'Appareils du client', Appareils(uid)),
         option(context, Icons.computer, 'Specs de ses ordinateurs',
             OrdisClient(uid)),
+        option(context, Icons.network_check, 'Tests de vitesse',
+            TestsVitesse(uid)),
         option(context, Icons.receipt_long, 'Rapports, soumissions, factures',
             Documents(uid, equipe: true)),
         option(context, Icons.mail, 'Écrire au client',
