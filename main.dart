@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -1224,21 +1225,145 @@ class _TestVitesseState extends State<TestVitesse> {
       ]);
 }
 
-class MonOrdi extends StatelessWidget {
+class MonOrdi extends StatefulWidget {
   const MonOrdi({super.key});
   @override
-  Widget build(BuildContext context) => Page('C’est quoi mon ordi ?', [
-        const Text('Sur un ordinateur Windows :\n\n'
-            '1. Processeur et mémoire : Paramètres, Système, Informations système (À propos).\n\n'
-            '2. Espace libre : Paramètres, Système, Stockage.\n\n'
-            '3. Type de disque (SSD ou HDD) : Ctrl + Maj + Échap, Performance, Disque.'),
-        const SizedBox(height: 16),
-        OutlinedButton(
-          onPressed: () =>
-              aller(context, const Contact('C’est quoi mon ordi ?')),
-          child: const Text('Demander de l’aide'),
-        ),
-      ]);
+  State<MonOrdi> createState() => _MonOrdiState();
+}
+
+class _MonOrdiState extends State<MonOrdi> {
+  String code = '', message = '';
+
+  Future<void> copierCode() async {
+    // Sans caractères ambigus (0, O, 1, I).
+    const lettres = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    final hasard = Random.secure();
+    final nouveau =
+        List.generate(8, (_) => lettres[hasard.nextInt(lettres.length)]).join();
+    await tenter(context, () async {
+      await base('codes/$nouveau').set({
+        'uid': monUid(),
+        'expire': DateTime.now().millisecondsSinceEpoch + 1800000,
+      });
+      if (!mounted) return;
+      setState(() {
+        code = 'RT-$nouveau';
+        message = 'Code valide 30 minutes, une seule fois.';
+      });
+      await Clipboard.setData(ClipboardData(text: code));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final uid = monUid();
+    return Page('C’est quoi mon ordi ?', [
+      if (uid == null) ...[
+        const Text(
+            'Connecte-toi pour enregistrer les informations de ton ordinateur dans ton compte.'),
+        FilledButton(
+            onPressed: () => aller(context, const Compte()),
+            child: const Text('Connexion')),
+      ] else ...[
+        const Text('Sur l’ordinateur Windows à analyser :\n\n'
+            '1. Télécharge l’outil.\n'
+            '2. Fais un clic droit sur le fichier, puis « Extraire tout ».\n'
+            '3. Copie ton code ci-dessous.\n'
+            '4. Double-clique sur « Lancer ». L’envoi se fait tout seul.\n\n'
+            'Envoyé : marque et modèle, Windows, processeur, mémoire, carte graphique, disques et espace libre. Aucun fichier ni mot de passe.'),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+            icon: const Icon(Icons.download),
+            label: const Text('Télécharger l’outil'),
+            onPressed: () =>
+                launchUrl(Uri.base.resolve('RepareToi-MonOrdi.zip'))),
+        const SizedBox(height: 8),
+        FilledButton.tonalIcon(
+            icon: const Icon(Icons.copy),
+            label: const Text('Copier mon code'),
+            onPressed: copierCode),
+        if (code.isNotEmpty)
+          SelectableText(code,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 24)),
+        if (message.isNotEmpty) Text(message, textAlign: TextAlign.center),
+        const Divider(height: 32),
+        const Text('Mes ordinateurs', style: TextStyle(fontSize: 18)),
+        ListeOrdis(uid),
+      ],
+      const SizedBox(height: 16),
+      const ExpansionTile(
+          title: Text('Sans l’outil (vérification à la main)'),
+          childrenPadding: EdgeInsets.all(16),
+          children: [
+            Text('Processeur et mémoire : Paramètres, Système, À propos.\n'
+                'Espace libre : Paramètres, Système, Stockage.\n'
+                'Type de disque : Ctrl + Maj + Échap, Performance, Disque.'),
+          ]),
+      OutlinedButton(
+        onPressed: () =>
+            aller(context, const Contact('C’est quoi mon ordi ?')),
+        child: const Text('Demander de l’aide'),
+      ),
+    ]);
+  }
+}
+
+class ListeOrdis extends StatelessWidget {
+  final String uid;
+  const ListeOrdis(this.uid, {super.key});
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+        stream: base('dossier/$uid/ordis').onValue,
+        builder: (context, snap) {
+          if (snap.hasError) return const Text('Accès refusé.');
+          if (!snap.hasData) return const LinearProgressIndicator();
+          int date(DataSnapshot d) {
+            final v = d.child('date').value;
+            return v is int ? v : 0;
+          }
+
+          final liste = snap.data!.snapshot.children.toList()
+            ..sort((a, b) => date(b).compareTo(date(a)));
+          if (liste.isEmpty) return const Text('Aucun ordinateur enregistré.');
+          return Column(children: [
+            for (final d in liste)
+              Card(
+                key: ValueKey(d.key),
+                child: ExpansionTile(
+                  leading: const Icon(Icons.computer),
+                  title: Text(valeur(d, 'ordinateur')),
+                  subtitle: Text(
+                      '${jourTexte(DateTime.fromMillisecondsSinceEpoch(date(d)))} · ${valeur(d, 'statut')}'),
+                  childrenPadding: const EdgeInsets.all(12),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectableText('Windows : ${valeur(d, 'windows')}\n'
+                        'Processeur : ${valeur(d, 'processeur')}\n'
+                        'Mémoire : ${valeur(d, 'memoire')}\n'
+                        'Carte graphique : ${valeur(d, 'graphique')}\n'
+                        'Disques : ${valeur(d, 'disques')}\n'
+                        'Lecteur C: : ${valeur(d, 'lecteur')}'),
+                    if (uid == monUid())
+                      TextButton.icon(
+                          icon: const Icon(Icons.delete),
+                          label: const Text('Supprimer'),
+                          onPressed: () =>
+                              tenter(context, () => d.ref.remove())),
+                  ],
+                ),
+              ),
+          ]);
+        },
+      );
+}
+
+class OrdisClient extends StatelessWidget {
+  final String uid;
+  const OrdisClient(this.uid, {super.key});
+  @override
+  Widget build(BuildContext context) =>
+      Page('Ordinateurs du client', [ListeOrdis(uid)]);
 }
 
 // À REMPLIR avant la mise en ligne publique.
@@ -1281,7 +1406,7 @@ class Confidentialite extends StatelessWidget {
             'Responsable des renseignements personnels : $responsable, $courriel.\n\n'
             'Ce que nous recueillons : ton nom, ton courriel ou téléphone, la description du problème et les solutions consultées, seulement quand tu envoies une demande.\n\n'
             'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
-            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis, les propositions de contenu, les appareils, rendez-vous, rapports et factures, et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
+            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis, les propositions de contenu, les appareils et les specs d’ordinateur envoyées par l’outil, rendez-vous, rapports et factures, et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
             'Tes droits : tu peux demander l’accès, la correction ou la suppression de tes renseignements à $courriel. Tu peux aussi porter plainte à la Commission d’accès à l’information du Québec.\n\n'
@@ -3329,6 +3454,8 @@ class _MonDossierState extends State<MonDossier> {
   @override
   Widget build(BuildContext context) => Page('Mon compte', [
         option(context, Icons.devices, 'Mes appareils', Appareils(uid)),
+        option(context, Icons.computer, 'C’est quoi mon ordi ?',
+            const MonOrdi()),
         option(context, Icons.event, 'Mes rendez-vous', const RendezVous()),
         option(context, Icons.build_circle, 'Rappels d’entretien',
             const Rappels()),
@@ -4172,7 +4299,7 @@ class Donnees extends StatelessWidget {
 }
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
-const nouveautes = <String>{};
+const nouveautes = <String>{'C’est quoi mon ordi ?'};
 
 class Nouveau extends StatelessWidget {
   const Nouveau({super.key});
@@ -4939,6 +5066,8 @@ class DossierClient extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Page('Dossier du client', [
         option(context, Icons.devices, 'Appareils du client', Appareils(uid)),
+        option(context, Icons.computer, 'Specs de ses ordinateurs',
+            OrdisClient(uid)),
         option(context, Icons.receipt_long, 'Rapports, soumissions, factures',
             Documents(uid, equipe: true)),
         option(context, Icons.mail, 'Écrire au client',
