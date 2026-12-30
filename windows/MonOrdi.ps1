@@ -1,4 +1,6 @@
-﻿Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+﻿# -Connecte : ouvert depuis RépareToi avec un compte déjà connecté.
+param([switch]$Connecte)
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 
 function Couleur($h) { [Drawing.ColorTranslator]::FromHtml($h) }
@@ -157,11 +159,14 @@ function Enregistrer {
 }
 
 $boutonEnvoi = Bouton 'Enregistrer dans mon compte' { Enregistrer }
-Carte @((Etiquette 'Mon compte' (Police 13 'Bold') '#00E5FF'), $champCode, $boutonEnvoi, $etat)
-$zone.Controls.SetChildIndex($zone.Controls[$zone.Controls.Count - 1], 1)
+if (-not $Connecte) {
+    Carte @((Etiquette 'Mon compte' (Police 13 'Bold') '#00E5FF'), $champCode, $boutonEnvoi, $etat)
+    $zone.Controls.SetChildIndex($zone.Controls[$zone.Controls.Count - 1], 1)
+}
 
 # Si le code vient d'être copié sur le site, l'envoi est automatique.
 $f.Add_Shown({
+    if ($Connecte) { return }
     try {
         $copie = "$([Windows.Forms.Clipboard]::GetText())".Trim()
         if ($copie -cmatch '^RT-[A-Z2-9]{8}$') {

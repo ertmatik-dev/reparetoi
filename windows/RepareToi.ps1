@@ -8,7 +8,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 11
+$build = 12
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -299,7 +299,8 @@ $pageBilan = {
         Etat ([int]$os.BuildNumber -ge 22000) "$($os.Caption)"
     } catch { Texte 'Version de Windows : impossible à lire.' }
     Bouton 'C''est quoi mon ordi ? (détails et envoi au compte)' {
-        Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$dossier\MonOrdi.ps1`""
+        $suite = if ($script:session -and (Get-Date) -le $script:session.fin) { ' -Connecte' } else { '' }
+        Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$dossier\MonOrdi.ps1`"$suite"
     }
     Bouton 'Voir les solutions : ordinateur lent' { Ouvrir ($site + '#/ordinateur-lent') }
 }
