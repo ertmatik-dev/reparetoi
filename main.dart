@@ -737,7 +737,7 @@ const solutions = <String, List<Solution>>{
         'Installe les mises à jour du système, puis redémarre.'),
   ],
   'Virus / piratage': [
-    Solution('Premier scan avec AdwCleaner (Windows)',
+    Solution('Première analyse avec AdwCleaner (Windows)',
         'Gratuit, de Malwarebytes. Télécharge-le seulement du site officiel, lance l’analyse et vérifie les résultats avant de nettoyer. Il vise les publiciels et programmes indésirables, pas tous les virus.',
         'https://www.malwarebytes.com/adwcleaner/'),
     Solution('Analyse complète avec Sécurité Windows',
@@ -760,7 +760,7 @@ const solutions = <String, List<Solution>>{
         '4. Sur l’ordinateur, connecté au même réseau : Paramètres, Bluetooth et appareils, Imprimantes et scanners, Ajouter un appareil.\n'
         '5. Imprime une page de test.\n'
         'Le réseau invité empêche souvent l’ordinateur de voir l’imprimante.'),
-    Solution('Vérifier les pilotes et pourquoi c’est important',
+    Solution('Vérifier les pilotes : pourquoi c’est important',
         'Un pilote permet à Windows de communiquer avec un appareil (Wi-Fi, son, écran, imprimante).\n\n'
         'Pourquoi c’est important : sans le bon pilote, un appareil peut ne pas fonctionner, perdre des fonctions (comme la numérisation), causer des plantages ou laisser une faille de sécurité.\n\n'
         'Vérifier :\n'
@@ -1338,7 +1338,7 @@ const topWindows = <Solution>[
   Solution('9. Comment réparer des fichiers Windows endommagés ?',
       'Ouvre Terminal en administrateur. Lance DISM /Online /Cleanup-Image /RestoreHealth, puis sfc /scannow. Redémarre.'),
   Solution('10. J’ai Windows 10 : que faire ?',
-      'Le support normal est terminé depuis le 14 octobre 2025. Passe à Windows 11 si ton PC est compatible. Sinon, inscris-le aux mises à jour de sécurité prolongées (ESU), offertes jusqu’au 12 octobre 2027 aux appareils admissibles.'),
+      'La prise en charge habituelle est terminée depuis le 14 octobre 2025. Passe à Windows 11 si ton PC est compatible. Sinon, inscris-le aux mises à jour de sécurité prolongées (ESU), offertes jusqu’au 12 octobre 2027 aux appareils admissibles.'),
 ];
 
 class TopWindows extends StatelessWidget {
@@ -2024,8 +2024,8 @@ const texteConfidentialite = Text('POLITIQUE DE CONFIDENTIALITÉ\n\n'
             'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
             'Fiche de technicien : son prénom, sa photo, sa région, ses spécialités et sa présentation sont publics après approbation par l’admin. Son téléphone et son courriel ne sont pas affichés.\n\n'
             'Tests de vitesse : si tu es connecté, la date, les résultats, le type d’appareil et ton fournisseur internet sont ajoutés à ton compte et visibles par les techniciens. Ton adresse IP n’est pas enregistrée.\n\n'
-            'Compteur de visites : ton navigateur retient la date de ta dernière visite pour compter les nouveaux visiteurs et les retours. Seuls des totaux sont enregistrés par ce compteur, sans adresse IP.\\n\\n'
-            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis, les propositions de contenu, les appareils et les specs d’ordinateur envoyées par l’outil, rendez-vous, rapports et factures, et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
+            'Compteur de visites : ton navigateur retient la date de ta dernière visite pour compter les nouveaux visiteurs et les retours. Seuls des totaux sont enregistrés par ce compteur, sans adresse IP.\n\n'
+            'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis, les propositions de contenu, les appareils et les caractéristiques des ordinateurs envoyées par l’outil, les rendez-vous, les rapports et les factures, et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
             'Invitations et crédits : si tu t’inscris avec un lien d’invitation, nous notons quel compte t’a invité. La personne qui t’a invité voit son nombre de crédits et d’invitations, et peut recevoir un bonus si tu utilises un service de technicien dans tes 30 premiers jours.\n\n'
@@ -4227,6 +4227,8 @@ class _RepondreQuestionState extends State<RepondreQuestion> {
   final reponse = TextEditingController();
   String message = '';
   bool enCours = false;
+  String? categorie; // où ranger aussi la solution (admin seulement)
+  late final Future<bool> admin = estAdmin();
 
   @override
   void dispose() {
@@ -4257,6 +4259,19 @@ class _RepondreQuestionState extends State<RepondreQuestion> {
             'solution': reponse.text.trim(),
             'date': jourTexte(DateTime.now()),
           },
+        if (publier && categorie != null)
+          'contenu/solutions/${cleContenu(categorie!)}': {
+            'modifie': true,
+            'liste': [
+              ...fichesAdmin(categorie!),
+              {
+                'titre': titre.text.trim(),
+                'texte': reponse.text.trim(),
+                'lien': '',
+                'masque': false,
+              },
+            ],
+          },
       });
       if (mounted) Navigator.pop(context);
       return;
@@ -4280,6 +4295,23 @@ class _RepondreQuestionState extends State<RepondreQuestion> {
             maxLength: 3000,
             maxLines: 8,
             decoration: const InputDecoration(labelText: 'Réponse')),
+        FutureBuilder(
+            future: admin,
+            builder: (context, a) => a.data != true
+                ? const SizedBox.shrink()
+                : DropdownButtonFormField<String?>(
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                        labelText: 'Ajouter aussi dans'),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('Seulement « Solutions publiées »')),
+                      for (final c in categories)
+                        DropdownMenuItem<String?>(value: c, child: Text(c)),
+                    ],
+                    onChanged: (v) => categorie = v)),
+        const SizedBox(height: 12),
         if (message.isNotEmpty) Text(message, textAlign: TextAlign.center),
         FilledButton.icon(
             icon: const Icon(Icons.public),
@@ -6252,7 +6284,7 @@ class _ChoixForfaitState extends State<ChoixForfait> {
           video,
           (v) => video = v),
       question(
-          'Faites-vous du télétravail ?',
+          'Fais-tu du télétravail ?',
           const {'Non': 0, 'Une personne': 50, '2 personnes ou plus': 100},
           travail,
           (v) => travail = v),
@@ -7382,7 +7414,7 @@ class _BilanState extends State<Bilan> {
     ('As-tu une copie ailleurs que sur ton ordinateur ?', 'Applique la règle 3-2-1.'),
     ('La double vérification est-elle activée sur ton courriel ?', 'Active-la : voir Formation.'),
     ('Utilises-tu un mot de passe différent par site ?', 'Utilise un gestionnaire de mots de passe.'),
-    ('Tes mises à jour sont-elles à jour ?', 'Mets à jour Windows, le cellulaire et le navigateur.'),
+    ('Tes appareils sont-ils à jour ?', 'Mets à jour Windows, le cellulaire et le navigateur.'),
     ('Un antivirus est-il actif ?', 'Vérifie Microsoft Defender ou ton antivirus.'),
   ];
   final reponses = <int, bool>{};
@@ -7434,7 +7466,7 @@ class DossierClient extends StatelessWidget {
   Widget build(BuildContext context) => Page('Dossier du client', [
         CreditsEquipe(uid),
         option(context, Icons.devices, 'Appareils du client', Appareils(uid)),
-        option(context, Icons.computer, 'Specs de ses ordinateurs',
+        option(context, Icons.computer, 'Caractéristiques de ses ordinateurs',
             OrdisClient(uid)),
         option(context, Icons.network_check, 'Tests de vitesse',
             TestsVitesse(uid)),
@@ -7764,7 +7796,7 @@ class _ProposerCommanditeState extends State<ProposerCommandite> {
     ('telephone', 'Téléphone (facultatif)', 1, 30),
     ('site', 'Site web ou page Facebook (facultatif)', 1, 300),
     ('pourquoi', 'Pourquoi es-tu intéressé ?', 4, 1500),
-    ('aide', 'Comment ton entreprise pourrait aider RépareToi ?', 4, 1500),
+    ('aide', 'Comment ton entreprise pourrait-elle aider RépareToi ?', 4, 1500),
   ];
   final saisies = {for (final c in champs) c.$1: TextEditingController()};
   String type = 'Commandite', message = '';
@@ -8459,7 +8491,7 @@ class _AvisCellulaireState extends State<AvisCellulaire> {
       child: ListTile(
         leading: const Icon(Icons.smartphone),
         title: const Text(
-            'Tu utilises un appareil mobile : l’affichage peut varier selon l’appareil.'),
+            'Tu utilises un appareil mobile : l’affichage peut varier d’un modèle à l’autre.'),
         subtitle: Align(
             alignment: Alignment.centerRight,
             child: TextButton(
