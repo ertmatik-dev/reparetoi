@@ -8,7 +8,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 17
+$build = 18
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -120,6 +120,7 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
 # ---------- Nouveautés ----------
 # Une ligne par version, la plus récente en haut. À compléter à chaque mise à jour.
 $nouveautes = @(
+    @(18, 'Bilan de santé : analyse des logiciels, de la mémoire et du processeur.'),
     @(17, 'Pilotes : installation directe des outils officiels de Dell, Lenovo et Intel.'),
     @(16, 'Redémarrage automatique après une mise à jour. Le numéro de version ouvre la liste des changements.'),
     @(15, 'État de la mise à jour visible à l''ouverture.'),
@@ -382,6 +383,102 @@ function SectionWindows {
     Bouton 'Ouvrir Windows Update' { Ouvrir 'ms-settings:windowsupdate' }
 }
 
+# ---------- Logiciels et performance (lecture seulement) ----------
+# Pourquoi certains types de logiciels ralentissent un ordinateur. Premier motif trouvé = celui affiché.
+$causes = @(
+    @('driver ?(booster|updater|easy)|pc ?(optimizer|speed|booster|cleaner)|registry ?(cleaner|fix)|advanced systemcare|reimage|restoro', 'Outil d''« optimisation » : il reste souvent actif et affiche des alertes. Plusieurs sont inutiles ; envisage de le retirer.'),
+    @('mcafee|norton|avast|\bavg\b|kaspersky|bitdefender|\beset\b|malwarebytes|avira|total ?security', 'Antivirus : il vérifie les fichiers en continu. Un seul antivirus actif suffit.'),
+    @('chrome|msedge|microsoft edge|firefox|brave|\bopera\b', 'Navigateur : chaque onglet et chaque extension prend de la mémoire. Ferme les onglets inutiles.'),
+    @('onedrive|dropbox|google ?drive|icloud', 'Synchronisation : elle envoie et reçoit des fichiers en arrière-plan.'),
+    @('teams|discord|zoom|skype|slack', 'Communication : reste souvent ouvert après la fermeture de la fenêtre.'),
+    @('steam|epic ?games|battle\.net|riot|ubisoft|\bea ?app\b|\borigin\b|xbox', 'Lanceur de jeux : démarre avec Windows et télécharge des mises à jour.'),
+    @('adobe|creative ?cloud|photoshop|premiere|after ?effects|autocad|resolve', 'Création (photo, vidéo, dessin) : demande beaucoup de mémoire et de processeur.'),
+    @('msmpeng|antimalware', 'Microsoft Defender : une analyse est peut-être en cours. Laisse-la finir.'),
+    @('tiworker|trustedinstaller|wuauclt|mousocore', 'Windows Update travaille. L''ordinateur sera plus rapide quand il aura fini.'),
+    @('searchindexer|searchhost', 'Recherche Windows : classe tes fichiers, surtout après un gros changement.'),
+    @('spotify', 'Musique : peu gourmand, mais peut démarrer avec Windows.'),
+    @('winword|excel|powerpnt|outlook', 'Bureautique : les gros fichiers prennent de la mémoire.')
+)
+function CauseLenteur($nom) {
+    foreach ($c in $causes) { if ($nom -match $c[0]) { return $c[1] } }
+    ''
+}
+
+function AvisMemoire($totalGo, $pctUtilise) {
+    if ($totalGo -lt 6) { return 'Mémoire trop juste pour Windows récent. Passer à 8 Go ou plus aiderait beaucoup, si l''ordinateur le permet.' }
+    if ($pctUtilise -ge 85) { return 'La mémoire est presque pleine en ce moment. Ferme des programmes ; si ça arrive souvent, ajoute de la mémoire.' }
+    if ($totalGo -lt 8) { return 'Correct pour le courriel et le Web, mais limité avec plusieurs programmes ouverts.' }
+    if ($totalGo -lt 16) { return 'Suffisant pour le Web et la bureautique. 16 Go est préférable pour la vidéo, la photo ou les jeux récents.' }
+    'Beaucoup de mémoire : ce n''est probablement pas elle qui ralentit.'
+}
+
+function AvisProcesseur($coeurs, $charge) {
+    if ($charge -ge 80) { return 'Le processeur est très occupé en ce moment. Regarde ce qui l''utilise ci-dessous.' }
+    if ($coeurs -lt 4) { return 'Processeur modeste : garde peu de programmes ouverts à la fois.' }
+    'Le processeur a encore de la marge en ce moment.'
+}
+
+function LogicielsInstalles {
+    $chemins = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    @(Get-ItemProperty $chemins -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 -and -not $_.ParentKeyName } |
+        ForEach-Object { "$($_.DisplayName)" } | Sort-Object -Unique)
+}
+
+$pagePerf = {
+    Titre 'Logiciels et performance'
+    Texte 'Photo de ce qui se passe maintenant. Rien n''est modifié ni désinstallé.' 10 '#B8C2F0'
+    Bouton 'Analyser de nouveau' { Page $pagePerf }
+    $coeurs = 0
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem
+        $total = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
+        $pct = [int](100 * ($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / $os.TotalVisibleMemorySize)
+        Texte "Mémoire (RAM) : $total Go, utilisée à $pct %" 13 '#00E5FF' 'Bold'
+        Texte (AvisMemoire $total $pct)
+    } catch { Texte 'Mémoire : impossible à lire.' }
+    try {
+        $cpus = @(Get-CimInstance Win32_Processor)
+        $coeurs = [int]($cpus | Measure-Object NumberOfLogicalProcessors -Sum).Sum
+        $charge = [int]($cpus | Measure-Object LoadPercentage -Average).Average
+        Texte "Processeur : $($cpus[0].Name), utilisé à $charge %" 13 '#00E5FF' 'Bold'
+        Texte (AvisProcesseur ([int]($cpus | Measure-Object NumberOfCores -Sum).Sum) $charge)
+    } catch { Texte 'Processeur : impossible à lire.' }
+
+    Texte 'Ce qui prend le plus de mémoire' 14 '#00E5FF' 'Bold'
+    $gros = @(Get-Process | Group-Object ProcessName | ForEach-Object { [pscustomobject]@{ nom = $_.Name; mo = [math]::Round(($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB) } } | Sort-Object mo -Descending | Select-Object -First 8)
+    foreach ($p in $gros) {
+        Texte "$($p.nom) : environ $($p.mo) Mo" 11 '#FFFFFF' 'Bold'
+        $cause = CauseLenteur $p.nom
+        if ($cause) { Texte $cause 9 '#B8C2F0' }
+    }
+
+    Texte 'Ce qui utilise le processeur en ce moment' 14 '#00E5FF' 'Bold'
+    try {
+        $actifs = @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $_.Name -notmatch '^(_Total|Idle)$' } |
+            ForEach-Object { [pscustomobject]@{ nom = ($_.Name -replace '#\d+$', ''); pct = $_.PercentProcessorTime / [math]::Max($coeurs, 1) } } |
+            Group-Object nom | ForEach-Object { [pscustomobject]@{ nom = $_.Name; pct = [int]($_.Group | Measure-Object pct -Sum).Sum } } |
+            Where-Object { $_.pct -ge 5 } | Sort-Object pct -Descending | Select-Object -First 5)
+        if (-not $actifs.Count) { Texte 'Aucun programme ne l''utilise beaucoup.' 10 '#B8C2F0' }
+        foreach ($p in $actifs) {
+            Texte "$($p.nom) : environ $($p.pct) %" 11 '#FFFFFF' 'Bold'
+            $cause = CauseLenteur $p.nom
+            if ($cause) { Texte $cause 9 '#B8C2F0' }
+        }
+    } catch { Texte 'Impossible à lire.' 10 '#B8C2F0' }
+
+    $installes = @(LogicielsInstalles)
+    Texte "Logiciels installés qui peuvent ralentir ($($installes.Count) logiciels analysés)" 14 '#00E5FF' 'Bold'
+    $signales = @($installes | Where-Object { CauseLenteur $_ })
+    if (-not $signales.Count) { Texte 'Aucun logiciel reconnu comme gourmand.' 10 '#B8C2F0' }
+    foreach ($n in $signales) {
+        Texte $n 11 '#FFFFFF' 'Bold'
+        Texte (CauseLenteur $n) 9 '#B8C2F0'
+    }
+    Texte 'Ne désinstalle pas un logiciel que tu ne connais pas : demande de l''aide avant.' 10 '#FFB020'
+    Bouton 'Programmes qui démarrent avec Windows' { Ouvrir 'ms-settings:startupapps' }
+    Bouton 'Désinstaller un programme' { Ouvrir 'ms-settings:appsfeatures' }
+}
+
 # ---------- Bilan de santé (lecture seulement) ----------
 $pageBilan = {
     Titre 'Bilan de santé'
@@ -415,6 +512,7 @@ $pageBilan = {
         $suite = if ($script:session -and (Get-Date) -le $script:session.fin) { ' -Connecte' } else { '' }
         Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$dossier\MonOrdi.ps1`"$suite"
     }
+    Bouton 'Scanner les logiciels et la performance' { Page $pagePerf }
     Bouton 'Voir les solutions : ordinateur lent' { Ouvrir ($site + '#/ordinateur-lent') }
 }
 
