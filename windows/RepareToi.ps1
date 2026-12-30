@@ -18,7 +18,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 26
+$build = 27
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -145,6 +145,7 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
 # ---------- Nouveautés ----------
 # Une ligne par version, la plus récente en haut. À compléter à chaque mise à jour.
 $nouveautes = @(
+    @(27, 'Statistique d''utilisation anonyme, envoyée seulement si tu acceptes.'),
     @(26, 'Correction : la mise à jour n''est plus bloquée par le fichier du logo.'),
     @(25, 'Les boutons arrière et avant de la souris fonctionnent (aussi Alt + flèche gauche ou droite).'),
     @(24, 'Solutions : bouton Retour en haut et en bas, et chaque page s''ouvre au début.'),
@@ -716,6 +717,40 @@ $pageJournal = {
     Bouton 'Retour au bilan de santé' { Page $pageBilan }
 }
 
+# ---------- Statistique anonyme : seulement si la personne accepte ----------
+$fichierStats = Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RepareToi') 'statistique.json'
+function LireStats { try { Get-Content -LiteralPath $fichierStats -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null } }
+function EcrireStats($accepte, $id, $envoi) {
+    [void](New-Item -ItemType Directory -Path (Split-Path $fichierStats) -Force)
+    [pscustomobject]@{ accepte = [bool]$accepte; id = "$id"; envoi = "$envoi" } | ConvertTo-Json | Set-Content -LiteralPath $fichierStats -Encoding UTF8
+}
+# Au plus une fois par jour (et après une mise à jour) : un numéro au hasard, la version et la date.
+function EnvoyerStatistique {
+    $s = LireStats
+    if (-not $s -or -not $s.accepte) { return }
+    $envoi = "$(Get-Date -Format 'yyyy-MM-dd') $build"
+    if ($s.envoi -eq $envoi) { return }
+    try {
+        $corps = @{ version = $build; vu = @{ '.sv' = 'timestamp' } } | ConvertTo-Json -Compress
+        [void](Invoke-RestMethod -Method Put -Uri "$base/usageLogiciel/$($s.id).json" -Body $corps -ContentType 'application/json' -TimeoutSec 6)
+        EcrireStats $true $s.id $envoi
+    } catch { }   # sans Internet : on réessaiera plus tard
+}
+function ChoisirStatistique($accepte) {
+    $s = LireStats
+    $id = if ($s -and $s.id) { $s.id } else { [guid]::NewGuid().ToString('N') }
+    if ($accepte) { EcrireStats $true $id ''; EnvoyerStatistique }
+    else {
+        # Retirer aussi ce qui avait déjà été envoyé.
+        if ($s -and $s.accepte) { try { [void](Invoke-RestMethod -Method Delete -Uri "$base/usageLogiciel/$id.json" -TimeoutSec 6) } catch { } }
+        EcrireStats $false $id ''
+    }
+}
+function DemanderStatistique {
+    if (LireStats) { return }
+    ChoisirStatistique (Confirmer "Veux-tu aider à améliorer RépareToi ?`n`nUne fois par jour, le programme enverrait seulement un numéro créé au hasard, sa version et la date. Aucun nom, courriel ni information sur tes fichiers.`n`nTu peux changer d'avis au bas du Bilan de santé.")
+}
+
 $pageBilan = {
     Titre 'Bilan de santé'
     Texte 'Ce bilan regarde seulement. Il ne change rien sur ton ordinateur.' 10 '#5B6B82'
@@ -730,6 +765,13 @@ $pageBilan = {
     Bouton 'Scanner les logiciels et la performance' { Page $pagePerf }
     Bouton 'Voir les solutions : ordinateur lent' { Ouvrir ($site + '#/ordinateur-lent') }
     Bouton 'Un problème avec RépareToi ? Journal des erreurs' { Page $pageJournal }
+    $s = LireStats
+    $etatStats = if ($s -and $s.accepte) { 'activée' } else { 'désactivée' }
+    Bouton "Statistique anonyme : $etatStats (changer)" {
+        $s = LireStats
+        ChoisirStatistique (-not ($s -and $s.accepte))
+        Page $pageBilan
+    }
 }
 
 # ---------- Analyses ----------
@@ -1787,6 +1829,7 @@ function AnnoncerSolutions {
 }
 
 function Veiller {
+    EnvoyerStatistique
     ChercherMaj -Discret
     AnnoncerSolutions
     $texte = NouvelleInedite
@@ -1875,6 +1918,8 @@ $f.Add_Shown({
         [void][RT.Fenetre]::SetForegroundWindow($f.Handle)
     } catch { }
     ChercherMaj -Silencieux
+    DemanderStatistique
+    EnvoyerStatistique
     AnnoncerSolutions
     $texte = NouvelleInedite
     if ($texte) { $script:nouvelle = $texte; Avertir 'nouvelle' 'RépareToi : nouvelle information' $texte }

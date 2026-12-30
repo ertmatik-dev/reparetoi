@@ -2025,6 +2025,7 @@ const texteConfidentialite = Text('POLITIQUE DE CONFIDENTIALITÉ\n\n'
             'Fiche de technicien : son prénom, sa photo, sa région, ses spécialités et sa présentation sont publics après approbation par l’admin. Son téléphone et son courriel ne sont pas affichés.\n\n'
             'Tests de vitesse : si tu es connecté, la date, les résultats, le type d’appareil et ton fournisseur internet sont ajoutés à ton compte et visibles par les techniciens. Ton adresse IP n’est pas enregistrée.\n\n'
             'Compteur de visites : ton navigateur retient la date de ta dernière visite pour compter les nouveaux visiteurs et les retours. Seuls des totaux sont enregistrés par ce compteur, sans adresse IP.\n\n'
+            'Logiciel Windows : seulement si tu l’acceptes, il envoie au plus une fois par jour un numéro créé au hasard, sa version et la date, pour compter les ordinateurs qui l’utilisent. Ce numéro n’est pas lié à ton nom ni à ton compte. Tu peux refuser ou changer d’avis au bas du « Bilan de santé » du logiciel, ce qui efface ce qui avait été envoyé. Une entrée sans nouvelles depuis 12 mois est supprimée.\n\n'
             'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis, les propositions de contenu, les appareils et les caractéristiques des ordinateurs envoyées par l’outil, les rendez-vous, les rapports et les factures, et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
@@ -2628,6 +2629,8 @@ class PanelAdmin extends StatelessWidget {
               page: Candidatures()),
           Tuile('Gérer les logiciels', Icons.download,
               page: GererLogiciels()),
+          Tuile('Utilisation du logiciel', Icons.insights,
+              page: UsageLogiciel()),
           Tuile('Commanditaires', Icons.handshake,
               page: GererCommanditaires()),
           Tuile('Propositions de commandite', Icons.mark_email_unread,
@@ -2638,6 +2641,96 @@ class PanelAdmin extends StatelessWidget {
           Tuile('Fiches « Apprendre »', Icons.tips_and_updates,
               page: Conseils()),
         ]),
+      ]);
+}
+
+// Ordinateurs qui ont accepté d'envoyer la statistique anonyme du logiciel.
+class UsageLogiciel extends StatefulWidget {
+  const UsageLogiciel({super.key});
+  @override
+  State<UsageLogiciel> createState() => _UsageLogicielState();
+}
+
+class _UsageLogicielState extends State<UsageLogiciel> {
+  @override
+  void initState() {
+    super.initState();
+    effacerAnciennes();
+  }
+
+  Future<void> effacerAnciennes() async {
+    try {
+      final tout = await base('usageLogiciel').get();
+      final limite = DateTime.now()
+          .subtract(const Duration(days: 365))
+          .millisecondsSinceEpoch;
+      for (final d in tout.children) {
+        final vu = d.child('vu').value;
+        if (vu is num && vu < limite) await d.ref.remove();
+      }
+    } catch (_) {
+      // Le message d'accès est affiché par la liste.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Page('Utilisation du logiciel', [
+        StreamBuilder(
+          stream: base('usageLogiciel').onValue,
+          builder: (context, snap) {
+            if (snap.hasError) {
+              return const Text(
+                  'Accès refusé. Publie les nouvelles règles Firebase.');
+            }
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final maintenant = DateTime.now().millisecondsSinceEpoch;
+            var jour = 0, semaine = 0, mois = 0, total = 0;
+            final versions = <int, int>{};
+            for (final d in snap.data!.snapshot.children) {
+              final vu = d.child('vu').value;
+              final version = d.child('version').value;
+              if (vu is! num || version is! num) continue;
+              total++;
+              final jours = (maintenant - vu) / 86400000;
+              if (jours <= 1) jour++;
+              if (jours <= 7) semaine++;
+              if (jours <= 30) {
+                mois++;
+                versions[version.toInt()] =
+                    (versions[version.toInt()] ?? 0) + 1;
+              }
+            }
+            final numeros = versions.keys.toList()
+              ..sort((a, b) => b.compareTo(a));
+            return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (nom, nombre) in [
+                    ('Dernières 24 heures', jour),
+                    ('7 derniers jours', semaine),
+                    ('30 derniers jours', mois),
+                    ('Depuis 12 mois', total),
+                  ])
+                    Card(
+                        child: ListTile(
+                            title: Text(nom),
+                            trailing: Text('$nombre',
+                                style: const TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w700)))),
+                  const SizedBox(height: 12),
+                  const Text('Versions (30 derniers jours)',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                  if (numeros.isEmpty) const Text('Aucune pour le moment.'),
+                  for (final v in numeros)
+                    Text(
+                        'Beta-Build-${v.toString().padLeft(3, '0')} : ${versions[v]}'),
+                  const SizedBox(height: 12),
+                  const Text(
+                      'Seuls les ordinateurs qui ont accepté sont comptés. Une réinstallation peut compter deux fois.'),
+                ]);
+          },
+        ),
       ]);
 }
 
