@@ -8,7 +8,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 16
+$build = 17
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -120,6 +120,7 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
 # ---------- Nouveautés ----------
 # Une ligne par version, la plus récente en haut. À compléter à chaque mise à jour.
 $nouveautes = @(
+    @(17, 'Pilotes : installation directe des outils officiels de Dell, Lenovo et Intel.'),
     @(16, 'Redémarrage automatique après une mise à jour. Le numéro de version ouvre la liste des changements.'),
     @(15, 'État de la mise à jour visible à l''ouverture.'),
     @(14, 'Bilan de santé : version de Windows et compatibilité avec Windows 11.'),
@@ -594,6 +595,18 @@ try {
 } catch { Write-Output "L'installation n'a pas fonctionné : $($_.Exception.Message)" }
 '@
 
+# Outils officiels qui analysent, téléchargent et installent les pilotes de leur marque.
+function OutilsOfficiels($fabricant, $identifiants) {
+    $liste = @()
+    if ($fabricant -match 'Dell') { $liste += @{ nom = 'Dell Command | Update'; id = 'Dell.CommandUpdate'; url = 'https://www.dell.com/support' } }
+    if ($fabricant -match 'Lenovo') { $liste += @{ nom = 'Lenovo System Update'; id = 'Lenovo.SystemUpdate'; url = 'https://pcsupport.lenovo.com' } }
+    if ($fabricant -match 'HP|Hewlett') { $liste += @{ nom = 'HP Support Assistant'; id = ''; url = 'https://support.hp.com' } }
+    if ($identifiants -match 'VEN_8086') { $liste += @{ nom = 'Intel Driver & Support Assistant'; id = 'Intel.IntelDriverAndSupportAssistant'; url = 'https://www.intel.com/content/www/us/en/support/detect.html' } }
+    if ($identifiants -match 'VEN_10DE') { $liste += @{ nom = 'Application NVIDIA'; id = ''; url = 'https://www.nvidia.com/Download/index.aspx' } }
+    if ($identifiants -match 'VEN_1002') { $liste += @{ nom = 'Logiciel AMD'; id = ''; url = 'https://www.amd.com/en/support' } }
+    $liste
+}
+
 $pagePilotes = {
     Titre 'Périphériques et pilotes'
     $s = Get-CimInstance Win32_ComputerSystem
@@ -616,6 +629,24 @@ $pagePilotes = {
     else { Texte 'Fabricant non reconnu. Si c''est un ordinateur assemblé, cherche le modèle de la carte mère sur le site de son fabricant.' }
     Bouton 'Pilotes proposés par Windows (mises à jour facultatives)' { Ouvrir 'ms-settings:windowsupdate-optionalupdates' }
     Bouton 'Ouvrir le Gestionnaire de périphériques' { Ouvrir 'devmgmt.msc' }
+    Texte 'Outils officiels pour cet ordinateur' 15 '#00E5FF' 'Bold'
+    $pieces = @(Get-CimInstance Win32_PnPEntity | ForEach-Object { $_.PNPDeviceID } | Where-Object { $_ -match '^PCI' })
+    $script:outils = @{}
+    $trouves = @(OutilsOfficiels $s.Manufacturer $pieces)
+    if (-not $trouves.Count) { Texte 'Aucun outil officiel reconnu pour ce modèle. Utilise Windows Update ci-dessous.' 10 '#B8C2F0' }
+    else { Texte 'Ces outils viennent du fabricant. Ils analysent l''ordinateur, puis téléchargent et installent les pilotes qui conviennent. Après l''installation, ouvre-les depuis le menu Démarrer.' 10 '#B8C2F0' }
+    foreach ($o in $trouves) {
+        $titre = if ($o.id) { "Installer $($o.nom)" } else { "Page officielle : $($o.nom)" }
+        $titre = $titre.Replace('&', '&&')
+        $script:outils[$titre] = $o
+        Bouton $titre {
+            $choix = $script:outils[$this.Text]
+            if (-not $choix.id -or -not (Get-Command winget -ErrorAction SilentlyContinue)) { Ouvrir $choix.url; return }
+            if (Confirmer "Installer $($choix.nom) ? En continuant, tu acceptes ses conditions d'utilisation.") {
+                Executer "Installation : $($choix.nom)" (CommandeInstallation (, @('', $choix.nom, $choix.id, $choix.url))) -encodage 'UTF8'
+            }
+        }
+    }
     Texte 'Nouvelles versions' 15 '#00E5FF' 'Bold'
     Texte 'Windows Update vérifie quels pilotes il offre pour ton ordinateur. Le fabricant peut parfois en avoir de plus récents sur son site.' 10 '#B8C2F0'
     Bouton 'Chercher de nouveaux pilotes' { Executer 'Recherche de nouveaux pilotes' $cherchePilotes -encodage 'UTF8' }
