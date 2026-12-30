@@ -8,7 +8,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 15
+$build = 16
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -117,6 +117,49 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
     if ($script:fini) { Remove-Item -LiteralPath $script:journal, "$($script:journal).fin" -Force -ErrorAction SilentlyContinue }
 }
 
+# ---------- Nouveautés ----------
+# Une ligne par version, la plus récente en haut. À compléter à chaque mise à jour.
+$nouveautes = @(
+    @(16, 'Redémarrage automatique après une mise à jour. Le numéro de version ouvre la liste des changements.'),
+    @(15, 'État de la mise à jour visible à l''ouverture.'),
+    @(14, 'Bilan de santé : version de Windows et compatibilité avec Windows 11.'),
+    @(13, 'Mises à jour : indicateur batterie ou secteur.'),
+    @(12, 'C''est quoi mon ordi ? : section « Mon compte » retirée quand on est déjà connecté.'),
+    @(11, 'Lien « Mise à jour disponible » et vérification toutes les 30 minutes.'),
+    @(10, 'Version d''essai de la mise à jour automatique.'),
+    @(9, 'L''installateur ferme et remplace l''ancienne version.'),
+    @(8, 'Correction : la fenêtre ne s''ouvrait pas après l''installation.'),
+    @(7, 'Installateur avec raccourcis et logo.'),
+    @(6, 'Mise à jour automatique par GitHub.'),
+    @(5, 'Mon profil : renseignements enregistrés.'),
+    @(4, 'Installation groupée de logiciels.'),
+    @(3, 'Création de compte et vérification du courriel.'),
+    @(2, 'Recherche et installation de pilotes par Windows Update.'),
+    @(1, 'Première version numérotée.')
+)
+
+function AfficherNouveautes {
+    $d = New-Object Windows.Forms.Form
+    $d.Text = 'RépareToi - Quoi de neuf ?'
+    $d.ClientSize = New-Object Drawing.Size(560, 440)
+    $d.StartPosition = 'CenterParent'
+    $d.BackColor = Couleur '#070B1F'
+    $t = New-Object Windows.Forms.TextBox
+    $t.Multiline = $true
+    $t.ReadOnly = $true
+    $t.ScrollBars = 'Vertical'
+    $t.Dock = 'Fill'
+    $t.Font = Police 11
+    $t.BackColor = Couleur '#111936'
+    $t.ForeColor = [Drawing.Color]::White
+    $t.Text = ($nouveautes | ForEach-Object { "Beta-Build-{0:D3}`r`n{1}" -f $_[0], $_[1] }) -join "`r`n`r`n"
+    $t.SelectionStart = 0
+    $t.SelectionLength = 0
+    $d.Controls.Add($t)
+    [void]$d.ShowDialog($f)
+    $d.Dispose()
+}
+
 # ---------- Mise à jour ----------
 # Seuls ces fichiers peuvent être remplacés.
 $fichiersMaj = 'RepareToi.ps1', 'MonOrdi.ps1', 'logo.png'
@@ -174,10 +217,9 @@ function ChercherMaj([switch]$Silencieux, [switch]$Discret) {
         if (-not $Silencieux) { Message "Tu as déjà la dernière version ($version)." }
         return
     }
-    if (-not (Confirmer ("Une nouvelle version est offerte : Beta-Build-{0:D3}.`nTu as $version.`n`nL'installer maintenant ?" -f $nouveau))) { return }
+    if (-not (Confirmer ("Une nouvelle version est offerte : Beta-Build-{0:D3}.`nTu as $version.`n`nL'installer maintenant ? RépareToi se fermera et se rouvrira tout seul." -f $nouveau))) { return }
     try { InstallerMaj $maj }
     catch { Message "La mise à jour n'a pas été faite. Ton programme n'a pas changé.`n$($_.Exception.Message)"; return }
-    Message 'Mise à jour installée. RépareToi va redémarrer.'
     $exe = Join-Path $dossier 'RepareToi.exe'
     if (Test-Path -LiteralPath $exe) { Start-Process $exe }
     else { Start-Process wscript.exe -ArgumentList "`"$(Join-Path $dossier 'Ouvrir RepareToi.vbs')`"" }
@@ -996,10 +1038,11 @@ Bouton 'Logiciels' { Page $pageLogiciels } $menu 196
 Bouton 'Mon compte' { Page $pageCompte } $menu 196
 Bouton 'Site RépareToi' { Ouvrir $site } $menu 196
 
-$numero = New-Object Windows.Forms.Label
+$numero = New-Object Windows.Forms.LinkLabel
 $numero.Text = $version
 $numero.Font = Police 9
-$numero.ForeColor = Couleur '#B8C2F0'
+$numero.LinkColor = Couleur '#B8C2F0'
+$numero.Add_LinkClicked({ AfficherNouveautes })
 $numero.TextAlign = 'MiddleCenter'
 $numero.Size = New-Object Drawing.Size(196, 30)
 $menu.Controls.Add($numero)
