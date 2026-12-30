@@ -6493,7 +6493,8 @@ Future<void> deconnecter() async {
 }
 
 class BoutonsCompte extends StatelessWidget {
-  const BoutonsCompte({super.key});
+  final bool entete; // version compacte pour le haut du site sur ordinateur
+  const BoutonsCompte({this.entete = false, super.key});
 
   // Équipe ou courriel à valider : page avec les outils. Client : son dossier.
   Future<void> monCompte(BuildContext context) async {
@@ -6536,7 +6537,32 @@ class BoutonsCompte extends StatelessWidget {
             onPressed: () =>
                 aller(context, const Compte(creation: true)),
           );
+          if (entete) {
+            return Row(mainAxisSize: MainAxisSize.min, children: [
+              TextButton.icon(
+                  icon: const Icon(Icons.login),
+                  label: const Text('Connexion'),
+                  onPressed: () => allerMenu(context, const Compte())),
+              const SizedBox(width: 6),
+              FilledButton(
+                  onPressed: () =>
+                      allerMenu(context, const Compte(creation: true)),
+                  child: const Text('Créer un compte')),
+            ]);
+          }
           return deux(context, entrer, creer);
+        }
+        if (entete) {
+          return Row(mainAxisSize: MainAxisSize.min, children: [
+            FilledButton.icon(
+                icon: const Icon(Icons.person),
+                label: const Text('Mon compte'),
+                onPressed: () => monCompte(context)),
+            IconButton(
+                tooltip: 'Déconnexion',
+                icon: const Icon(Icons.logout),
+                onPressed: deconnecter),
+          ]);
         }
         final compte = FilledButton.icon(
           style: style,
@@ -10952,10 +10978,7 @@ class EnTeteWeb extends StatelessWidget implements PreferredSizeWidget {
                     const PastilleCredits(),
                     const BoutonStyle(compact: true),
                     const SizedBox(width: 8),
-                    FilledButton.icon(
-                        icon: const Icon(Icons.person),
-                        label: const Text('Mon compte'),
-                        onPressed: () => allerMenu(context, const Compte())),
+                    const BoutonsCompte(entete: true),
                   ]),
                 ),
                 const SizedBox(height: 4),
@@ -11098,15 +11121,7 @@ class AccueilWeb extends StatelessWidget {
                 ]),
           ),
           const SizedBox(width: 40),
-          const Expanded(
-              flex: 2,
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    BoutonsCompte(),
-                    SizedBox(height: 12),
-                    BandeauTech(),
-                  ])),
+          const SiTech(child: Expanded(flex: 2, child: BandeauTech())),
         ]),
         const SizedBox(height: 32),
         const TuilesAccueil(),
