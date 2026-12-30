@@ -2052,6 +2052,7 @@ Future<void> compter() async {
     }
     await auth.authStateChanges().first;
     if (auth.currentUser == null) await auth.signInAnonymously();
+    unawaited(compterFrequentation()); // indépendant des autres statistiques
     base('contenu').onValue.listen((e) {
       final v = e.snapshot.value;
       contenuSite = v is Map ? v : {};
@@ -2083,23 +2084,33 @@ Future<void> compter() async {
       if (u != null && !u.isAnonymous) await noterConnexion(u.uid);
     });
     await base('visites').set(ServerValue.increment(1));
-    await compterFrequentation();
   } catch (e) {
     debugPrint('Statistiques : $e');
+    if (FirebaseAuth.instance.currentUser == null) {
+      erreurCompteur.value = 'connexion impossible : $e';
+    }
   }
 }
 
 // Nouveaux visiteurs et retours. Aucune adresse IP n’est gardée : le
 // navigateur retient seulement la date de sa dernière visite.
 Future<void> compterFrequentation() async {
-  final p = await SharedPreferences.getInstance();
-  final jour = DateTime.now().toIso8601String().substring(0, 10);
-  final dernier = p.getString('derniereVisite');
-  if (dernier == jour) return; // une seule fois par jour
-  await base('frequentation/${dernier == null ? 'nouveaux' : 'retours'}')
-      .set(ServerValue.increment(1));
-  await p.setString('derniereVisite', jour);
+  try {
+    final p = await SharedPreferences.getInstance();
+    final jour = DateTime.now().toIso8601String().substring(0, 10);
+    final dernier = p.getString('derniereVisite');
+    if (dernier == jour) return; // une seule fois par jour
+    await base('frequentation/${dernier == null ? 'nouveaux' : 'retours'}')
+        .set(ServerValue.increment(1))
+        .timeout(const Duration(seconds: 20));
+    await p.setString('derniereVisite', jour);
+  } catch (e) {
+    erreurCompteur.value = '$e';
+  }
 }
+
+// Raison affichée sous le compteur si la visite n’a pas pu être comptée.
+final erreurCompteur = ValueNotifier<String>('');
 
 // Le compteur affiché en tout temps, à tout le monde.
 class CompteurPublic extends StatelessWidget {
@@ -2117,11 +2128,20 @@ class CompteurPublic extends StatelessWidget {
         return Card(
           child: Padding(
             padding: const EdgeInsets.all(12),
-            child: Text(
-                '👋 Nouveaux visiteurs : $nouveaux\n🔁 Retours : $retours',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                    fontSize: 16, fontWeight: FontWeight.w700)),
+            child: Column(children: [
+              Text('👋 Nouveaux visiteurs : $nouveaux\n🔁 Retours : $retours',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700)),
+              ValueListenableBuilder<String>(
+                  valueListenable: erreurCompteur,
+                  builder: (context, erreur, _) => erreur.isEmpty
+                      ? const SizedBox.shrink()
+                      : Text('Visite non comptée : $erreur',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                              fontSize: 11, color: Colors.redAccent))),
+            ]),
           ),
         );
       },
