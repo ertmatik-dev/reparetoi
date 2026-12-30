@@ -18,7 +18,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 25
+$build = 26
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -145,6 +145,7 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
 # ---------- Nouveautés ----------
 # Une ligne par version, la plus récente en haut. À compléter à chaque mise à jour.
 $nouveautes = @(
+    @(26, 'Correction : la mise à jour n''est plus bloquée par le fichier du logo.'),
     @(25, 'Les boutons arrière et avant de la souris fonctionnent (aussi Alt + flèche gauche ou droite).'),
     @(24, 'Solutions : bouton Retour en haut et en bas, et chaque page s''ouvre au début.'),
     @(23, 'Nouvelle apparence, rapport de santé à imprimer ou en PDF, et journal des erreurs.'),
@@ -210,10 +211,21 @@ function InstallerMaj($maj) {
             Invoke-WebRequest -Uri "$urlMaj/$($nom)?b=$($maj.build)" -OutFile $cible -UseBasicParsing -TimeoutSec 60
             if ((Get-FileHash -LiteralPath $cible -Algorithm SHA256).Hash -ne $attendu) { throw "Fichier incomplet ou différent : $nom" }
         }
-        foreach ($nom in $fichiersMaj) {
-            $place = Join-Path $dossier $nom
-            if (Test-Path -LiteralPath $place) { Copy-Item -LiteralPath $place -Destination "$place.ancien" -Force }
-            Copy-Item -LiteralPath (Join-Path $temp $nom) -Destination $place -Force
+        # Seuls les fichiers différents sont remplacés. Au moindre échec, tout est remis comme avant.
+        $remplaces = @()
+        try {
+            foreach ($nom in $fichiersMaj) {
+                $place = Join-Path $dossier $nom
+                if (Test-Path -LiteralPath $place) {
+                    if ((Get-FileHash -LiteralPath $place -Algorithm SHA256).Hash -eq "$($maj.fichiers.$nom)") { continue }
+                    Copy-Item -LiteralPath $place -Destination "$place.ancien" -Force -ErrorAction Stop
+                }
+                Copy-Item -LiteralPath (Join-Path $temp $nom) -Destination $place -Force -ErrorAction Stop
+                $remplaces += $place
+            }
+        } catch {
+            foreach ($place in $remplaces) { Copy-Item -LiteralPath "$place.ancien" -Destination $place -Force -ErrorAction SilentlyContinue }
+            throw
         }
     } finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
 }
@@ -306,7 +318,9 @@ $f.Controls.Add($menu)
 $fichierLogo = Join-Path $dossier 'logo.png'
 if (Test-Path -LiteralPath $fichierLogo) {
     try {
-        $logo = New-Object Drawing.Bitmap($fichierLogo)
+        # Lu en mémoire, pour que la mise à jour puisse remplacer le fichier.
+        $flux = New-Object IO.MemoryStream(, [IO.File]::ReadAllBytes($fichierLogo))
+        $logo = New-Object Drawing.Bitmap($flux)
         $image = New-Object Windows.Forms.PictureBox
         $image.Image = $logo
         $image.SizeMode = 'Zoom'
