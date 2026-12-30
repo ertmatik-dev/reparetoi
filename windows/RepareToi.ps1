@@ -8,7 +8,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 18
+$build = 19
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -120,6 +120,7 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
 # ---------- Nouveautés ----------
 # Une ligne par version, la plus récente en haut. À compléter à chaque mise à jour.
 $nouveautes = @(
+    @(19, 'Correction : fermeture et réouverture après une mise à jour.'),
     @(18, 'Bilan de santé : analyse des logiciels, de la mémoire et du processeur.'),
     @(17, 'Pilotes : installation directe des outils officiels de Dell, Lenovo et Intel.'),
     @(16, 'Redémarrage automatique après une mise à jour. Le numéro de version ouvre la liste des changements.'),
@@ -222,10 +223,20 @@ function ChercherMaj([switch]$Silencieux, [switch]$Discret) {
     if (-not (Confirmer ("Une nouvelle version est offerte : Beta-Build-{0:D3}.`nTu as $version.`n`nL'installer maintenant ? RépareToi se fermera et se rouvrira tout seul." -f $nouveau))) { return }
     try { InstallerMaj $maj }
     catch { Message "La mise à jour n'a pas été faite. Ton programme n'a pas changé.`n$($_.Exception.Message)"; return }
+    Redemarrer
+}
+
+# Ouvre la nouvelle version, puis ferme complètement celle-ci.
+function Redemarrer {
     $exe = Join-Path $dossier 'RepareToi.exe'
-    if (Test-Path -LiteralPath $exe) { Start-Process $exe }
-    else { Start-Process wscript.exe -ArgumentList "`"$(Join-Path $dossier 'Ouvrir RepareToi.vbs')`"" }
-    $f.Close()
+    try {
+        if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe -ErrorAction Stop }
+        else { Start-Process wscript.exe -ArgumentList "`"$(Join-Path $dossier 'Ouvrir RepareToi.vbs')`"" -ErrorAction Stop }
+    } catch {
+        Message "La mise à jour est installée, mais RépareToi n'a pas pu se rouvrir. Il va se fermer : ouvre-le avec le raccourci."
+    }
+    $f.Hide()
+    [Environment]::Exit(0)
 }
 
 # ---------- Fenêtre ----------
