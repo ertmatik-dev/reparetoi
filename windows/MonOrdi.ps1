@@ -9,7 +9,7 @@ function Go($o) { [math]::Round($o / 1GB) }
 
 $cartes = [ordered]@{}
 $statut = 'Disque C: impossible à lire'
-$couleurStatut = '#FFB020'
+$couleurStatut = '#B45309'
 $pct = 0
 try {
     $s = Get-CimInstance Win32_ComputerSystem
@@ -26,10 +26,10 @@ try {
     $cartes['Lecteur C:'] = "$(Go $c.FreeSpace) Go libres sur $(Go $c.Size) Go ($pct %)"
     if ($libre -gt 10) {
         $statut = "C: OK - il reste plus de 10 % d'espace"
-        $couleurStatut = '#22C55E'
+        $couleurStatut = '#15803D'
     } else {
         $statut = "C: ATTENTION - il reste 10 % d'espace ou moins"
-        $couleurStatut = '#EF4444'
+        $couleurStatut = '#B91C1C'
     }
 } catch {
     $cartes['Erreur'] = $_.Exception.Message
@@ -40,8 +40,8 @@ $f = New-Object Windows.Forms.Form
 $f.Text = 'RépareToi'
 $f.ClientSize = New-Object Drawing.Size(660, 660)
 $f.StartPosition = 'CenterScreen'
-$f.BackColor = Couleur '#070B1F'
-$f.ForeColor = [Drawing.Color]::White
+$f.BackColor = Couleur '#F4F6FA'
+$f.ForeColor = Couleur '#1F2937'
 
 $zone = New-Object Windows.Forms.FlowLayoutPanel
 $zone.Dock = 'Fill'
@@ -67,26 +67,26 @@ function Carte($controles) {
     $p.WrapContents = $false
     $p.AutoSize = $true
     $p.MinimumSize = New-Object Drawing.Size(600, 0)
-    $p.BackColor = Couleur '#111936'
+    $p.BackColor = Couleur '#FFFFFF'
     $p.Padding = New-Object Windows.Forms.Padding(14)
     $p.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 12)
     $p.Controls.AddRange($controles)
     $zone.Controls.Add($p)
 }
 
-$zone.Controls.Add((Etiquette "C'est quoi mon ordi ?" (Police 20 'Bold') '#00E5FF'))
+$zone.Controls.Add((Etiquette "C'est quoi mon ordi ?" (Police 20 'Bold') '#1D4ED8'))
 
 $barre = New-Object Windows.Forms.Panel
 $barre.Size = New-Object Drawing.Size(560, 14)
-$barre.BackColor = Couleur '#2A3566'
+$barre.BackColor = Couleur '#E2E8F0'
 $plein = New-Object Windows.Forms.Panel
 $plein.Size = New-Object Drawing.Size([int](5.6 * (100 - $pct)), 14)
 $plein.BackColor = Couleur $couleurStatut
 $barre.Controls.Add($plein)
-Carte @((Etiquette $statut (Police 13 'Bold') $couleurStatut), $barre, (Etiquette 'La barre montre l''espace utilisé.' (Police 9) '#B8C2F0'))
+Carte @((Etiquette $statut (Police 13 'Bold') $couleurStatut), $barre, (Etiquette 'La barre montre l''espace utilisé.' (Police 9) '#5B6B82'))
 
 foreach ($k in $cartes.Keys) {
-    Carte @((Etiquette $k (Police 10 'Bold') '#00E5FF'), (Etiquette "$($cartes[$k])" (Police 12) '#FFFFFF'))
+    Carte @((Etiquette $k (Police 10 'Bold') '#1D4ED8'), (Etiquette "$($cartes[$k])" (Police 12) '#1F2937'))
 }
 
 function Bouton($t, $action) {
@@ -94,8 +94,9 @@ function Bouton($t, $action) {
     $b.Text = $t
     $b.Size = New-Object Drawing.Size(294, 44)
     $b.FlatStyle = 'Flat'
-    $b.BackColor = Couleur '#00E5FF'
-    $b.ForeColor = Couleur '#070B1F'
+    $b.BackColor = Couleur '#2563EB'
+    $b.ForeColor = [Drawing.Color]::White
+    $b.FlatAppearance.BorderSize = 0
     $b.Font = Police 11 'Bold'
     $b.Add_Click($action)
     $b
@@ -122,7 +123,7 @@ $champCode.Size = New-Object Drawing.Size(200, 30)
 $champCode.Font = Police 13
 $champCode.CharacterCasing = 'Upper'
 $champCode.MaxLength = 20
-$etat = Etiquette 'Pour enregistrer dans ton compte, colle le code obtenu sur le site.' (Police 10) '#B8C2F0'
+$etat = Etiquette 'Pour enregistrer dans ton compte, colle le code obtenu sur le site.' (Police 10) '#5B6B82'
 
 function Enregistrer {
     # Accepte le code avec ou sans « RT- ».
@@ -150,17 +151,17 @@ function Enregistrer {
         $octets = [Text.Encoding]::UTF8.GetBytes(($donnees | ConvertTo-Json))
         Invoke-RestMethod -Method Put -Uri "$base/dossier/$($lien.uid)/ordis/$code.json" -Body $octets -ContentType 'application/json; charset=utf-8' -TimeoutSec 20 | Out-Null
         $etat.Text = 'Enregistré dans ton compte. Retourne sur le site.'
-        $etat.ForeColor = Couleur '#22C55E'
+        $etat.ForeColor = Couleur '#15803D'
         $boutonEnvoi.Enabled = $false
     } catch {
         $etat.Text = 'Échec : code expiré ou déjà utilisé, ou pas d''Internet. Copie un nouveau code.'
-        $etat.ForeColor = Couleur '#EF4444'
+        $etat.ForeColor = Couleur '#B91C1C'
     }
 }
 
 $boutonEnvoi = Bouton 'Enregistrer dans mon compte' { Enregistrer }
 if (-not $Connecte) {
-    Carte @((Etiquette 'Mon compte' (Police 13 'Bold') '#00E5FF'), $champCode, $boutonEnvoi, $etat)
+    Carte @((Etiquette 'Mon compte' (Police 13 'Bold') '#1D4ED8'), $champCode, $boutonEnvoi, $etat)
     $zone.Controls.SetChildIndex($zone.Controls[$zone.Controls.Count - 1], 1)
 }
 

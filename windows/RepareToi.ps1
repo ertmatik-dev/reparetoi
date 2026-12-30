@@ -18,11 +18,26 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 22
+$build = 23
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
 $urlMaj = 'https://raw.githubusercontent.com/ertmatik-dev/reparetoi/main/windows'
+
+# ---------- Journal des erreurs ----------
+$fichierJournal = Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RepareToi') 'erreurs.log'
+function NoterErreur($ou, $erreur) {
+    try {
+        [void](New-Item -ItemType Directory -Path (Split-Path $fichierJournal) -Force)
+        if ((Test-Path -LiteralPath $fichierJournal) -and (Get-Item -LiteralPath $fichierJournal).Length -gt 200KB) {
+            $fin = @(Get-Content -LiteralPath $fichierJournal -Encoding UTF8 -Tail 300)
+            Set-Content -LiteralPath $fichierJournal -Value $fin -Encoding UTF8
+        }
+        $lignes = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $version | $ou", "  $($erreur.Exception.Message)", "  Ligne $($erreur.InvocationInfo.ScriptLineNumber) : $("$($erreur.InvocationInfo.Line)".Trim())"
+        Add-Content -LiteralPath $fichierJournal -Value $lignes -Encoding UTF8
+    } catch { }
+}
+trap { NoterErreur 'Programme' $_; continue }
 
 function Couleur($h) { [Drawing.ColorTranslator]::FromHtml($h) }
 function Police($taille, $style = 'Regular') { New-Object Drawing.Font('Segoe UI', $taille, [Drawing.FontStyle]$style) }
@@ -61,8 +76,8 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
     $d.Text = 'RépareToi'
     $d.ClientSize = New-Object Drawing.Size(660, 460)
     $d.StartPosition = 'CenterParent'
-    $d.BackColor = Couleur '#070B1F'
-    $d.ForeColor = [Drawing.Color]::White
+    $d.BackColor = Couleur '#F4F6FA'
+    $d.ForeColor = Couleur '#1F2937'
 
     $script:sortie = New-Object Windows.Forms.TextBox
     $script:sortie.Multiline = $true
@@ -70,8 +85,8 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
     $script:sortie.ScrollBars = 'Both'
     $script:sortie.WordWrap = $false
     $script:sortie.Font = New-Object Drawing.Font('Consolas', 10)
-    $script:sortie.BackColor = Couleur '#111936'
-    $script:sortie.ForeColor = [Drawing.Color]::White
+    $script:sortie.BackColor = Couleur '#FFFFFF'
+    $script:sortie.ForeColor = Couleur '#1F2937'
     $script:sortie.Dock = 'Fill'
 
     $script:barre = New-Object Windows.Forms.ProgressBar
@@ -82,7 +97,7 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
     $script:etatTache = New-Object Windows.Forms.Label
     $script:etatTache.Text = "$titre`nEn cours, merci de patienter..."
     $script:etatTache.Font = Police 12 'Bold'
-    $script:etatTache.ForeColor = Couleur '#00E5FF'
+    $script:etatTache.ForeColor = Couleur '#1D4ED8'
     $script:etatTache.Dock = 'Top'
     $script:etatTache.Height = 62
     $script:etatTache.Padding = New-Object Windows.Forms.Padding(8)
@@ -130,6 +145,7 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
 # ---------- Nouveautés ----------
 # Une ligne par version, la plus récente en haut. À compléter à chaque mise à jour.
 $nouveautes = @(
+    @(23, 'Nouvelle apparence, rapport de santé à imprimer ou en PDF, et journal des erreurs.'),
     @(22, 'Nouveau menu Solutions : fiches du site, solutions publiées et alerte pour les nouvelles.'),
     @(21, 'RépareToi peut rester près de l''horloge et t''avertir des mises à jour et des nouvelles.'),
     @(20, 'Mon compte : option « Rester connecté » après la fermeture du logiciel.'),
@@ -159,15 +175,15 @@ function AfficherNouveautes {
     $d.Text = 'RépareToi - Quoi de neuf ?'
     $d.ClientSize = New-Object Drawing.Size(560, 440)
     $d.StartPosition = 'CenterParent'
-    $d.BackColor = Couleur '#070B1F'
+    $d.BackColor = Couleur '#F4F6FA'
     $t = New-Object Windows.Forms.TextBox
     $t.Multiline = $true
     $t.ReadOnly = $true
     $t.ScrollBars = 'Vertical'
     $t.Dock = 'Fill'
     $t.Font = Police 11
-    $t.BackColor = Couleur '#111936'
-    $t.ForeColor = [Drawing.Color]::White
+    $t.BackColor = Couleur '#FFFFFF'
+    $t.ForeColor = Couleur '#1F2937'
     $t.Text = ($nouveautes | ForEach-Object { "Beta-Build-{0:D3}`r`n{1}" -f $_[0], $_[1] }) -join "`r`n`r`n"
     $t.SelectionStart = 0
     $t.SelectionLength = 0
@@ -204,11 +220,11 @@ function InstallerMaj($maj) {
 function AfficherMaj($nouveau) {
     if ($nouveau -gt $build) {
         $verifier.Text = 'Mise à jour disponible'
-        $verifier.LinkColor = Couleur '#FFB020'
+        $verifier.LinkColor = Couleur '#FBBF24'
         $verifier.Font = Police 10 'Bold'
     } else {
         $verifier.Text = 'Logiciel à jour ✔'
-        $verifier.LinkColor = Couleur '#22C55E'
+        $verifier.LinkColor = Couleur '#4ADE80'
         $verifier.Font = Police 9
     }
 }
@@ -222,7 +238,7 @@ function ChercherMaj([switch]$Silencieux, [switch]$Discret) {
         $nouveau = [int]$maj.build
     } catch {
         $verifier.Text = 'Mise à jour non vérifiée'
-        $verifier.LinkColor = Couleur '#B8C2F0'
+        $verifier.LinkColor = Couleur '#94A3B8'
         $verifier.Font = Police 9
         if (-not $Silencieux -and -not $Discret) { Message 'Impossible de vérifier les mises à jour. Vérifie ta connexion Internet.' }
         return
@@ -261,22 +277,23 @@ $f.Text = "RépareToi pour Windows  -  $version"
 $f.ClientSize = New-Object Drawing.Size(880, 660)
 $f.MinimumSize = New-Object Drawing.Size(896, 620)
 $f.StartPosition = 'CenterScreen'
-$f.BackColor = Couleur '#070B1F'
-$f.ForeColor = [Drawing.Color]::White
+$f.BackColor = Couleur '#F4F6FA'
+$f.ForeColor = Couleur '#1F2937'
 
 $zone = New-Object Windows.Forms.FlowLayoutPanel
 $zone.Dock = 'Fill'
 $zone.FlowDirection = 'TopDown'
 $zone.WrapContents = $false
 $zone.AutoScroll = $true
-$zone.Padding = New-Object Windows.Forms.Padding(20)
+$zone.Padding = New-Object Windows.Forms.Padding(28, 22, 20, 20)
 
 $menu = New-Object Windows.Forms.FlowLayoutPanel
 $menu.Dock = 'Left'
 $menu.Width = 220
 $menu.FlowDirection = 'TopDown'
 $menu.WrapContents = $false
-$menu.BackColor = Couleur '#111936'
+$menu.BackColor = Couleur '#0F172A'
+$menu.ForeColor = [Drawing.Color]::White
 $menu.Padding = New-Object Windows.Forms.Padding(10)
 $menu.AutoScroll = $true
 
@@ -305,7 +322,7 @@ if (Test-Path -LiteralPath $fichierLogo) {
     } catch { }
 }
 
-function Texte($t, $taille = 11, $couleur = '#FFFFFF', $style = 'Regular') {
+function Texte($t, $taille = 11, $couleur = '#1F2937', $style = 'Regular') {
     $e = New-Object Windows.Forms.Label
     $e.UseMnemonic = $false
     $e.Text = $t
@@ -316,18 +333,33 @@ function Texte($t, $taille = 11, $couleur = '#FFFFFF', $style = 'Regular') {
     $e.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 10)
     $zone.Controls.Add($e)
 }
-function Titre($t) { Texte $t 18 '#00E5FF' 'Bold' }
+function Titre($t) { Texte $t 20 '#0F172A' 'Bold' }
 
 function Bouton($t, $action, $parent = $zone, $largeur = 420) {
     $b = New-Object Windows.Forms.Button
     $b.Text = $t
-    $b.Size = New-Object Drawing.Size($largeur, 42)
+    $b.UseMnemonic = $false
+    $b.Size = New-Object Drawing.Size($largeur, 40)
     $b.FlatStyle = 'Flat'
-    $b.BackColor = Couleur '#00E5FF'
-    $b.ForeColor = Couleur '#070B1F'
-    $b.Font = Police 10 'Bold'
+    $b.FlatAppearance.BorderColor = Couleur '#CBD5E1'
+    $b.FlatAppearance.MouseOverBackColor = Couleur '#EFF6FF'
+    $b.BackColor = [Drawing.Color]::White
+    $b.ForeColor = Couleur '#0F172A'
+    $b.Font = Police 10
+    $b.TextAlign = 'MiddleLeft'
+    $b.Padding = New-Object Windows.Forms.Padding(10, 0, 0, 0)
+    $b.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 8)
+    $b.Cursor = 'Hand'
     $b.Tag = $action
-    $b.Add_Click({ & $this.Tag })
+    $b.Add_Click({
+        $nom = $this.Text
+        try { & $this.Tag }
+        catch {
+            NoterErreur "Bouton « $nom »" $_
+            $f.Cursor = 'Default'
+            Message "Quelque chose n'a pas fonctionné. L'erreur est notée dans le journal des erreurs (au bas du Bilan de santé)."
+        }
+    })
     $parent.Controls.Add($b)
 }
 
@@ -335,13 +367,26 @@ function Page($action) {
     $zone.SuspendLayout()
     $zone.Controls.Clear()
     $f.Cursor = 'WaitCursor'
-    try { & $action } catch { Texte "Erreur : $($_.Exception.Message)" 11 '#EF4444' }
+    MarquerMenu $action
+    try { & $action }
+    catch {
+        NoterErreur 'Affichage d''une page' $_
+        Texte "Erreur : $($_.Exception.Message)" 11 '#B91C1C'
+    }
     $f.Cursor = 'Default'
     $zone.ResumeLayout()
 }
 
+# Garde en bleu le bouton de la section affichée.
+$script:boutonsMenu = @()
+function MarquerMenu($action) {
+    $choisi = $script:boutonsMenu | Where-Object { [object]::ReferenceEquals($_.page, $action) }
+    if (-not $choisi) { return }
+    foreach ($x in $script:boutonsMenu) { $x.bouton.BackColor = Couleur $(if ([object]::ReferenceEquals($x.page, $action)) { '#2563EB' } else { '#0F172A' }) }
+}
+
 function Etat($ok, $t) {
-    if ($ok) { Texte "OK  -  $t" 11 '#22C55E' } else { Texte "À VÉRIFIER  -  $t" 11 '#FFB020' 'Bold' }
+    if ($ok) { Texte "OK  -  $t" 11 '#15803D' } else { Texte "À VÉRIFIER  -  $t" 11 '#B45309' 'Bold' }
 }
 
 # ---------- Version de Windows et compatibilité avec Windows 11 ----------
@@ -384,28 +429,28 @@ function SectionWindows {
     $description = "$($os.Caption), version $nomVersion (build $numero)"
     if ($numero -ge 22000) {
         Etat $true $description
-        Texte 'Tu as Windows 11. Garde-le à jour avec Windows Update.' 10 '#B8C2F0'
+        Texte 'Tu as Windows 11. Garde-le à jour avec Windows Update.' 10 '#5B6B82'
         Bouton 'Vérifier les mises à jour de Windows' { Ouvrir 'ms-settings:windowsupdate' }
         return
     }
     Etat $false $description
     if ($numero -lt 10240) {
-        Texte 'Cette version de Windows n''est plus protégée. Demande de l''aide pour passer à une version récente.' 11 '#FFB020'
+        Texte 'Cette version de Windows n''est plus protégée. Demande de l''aide pour passer à une version récente.' 11 '#B45309'
         return
     }
-    Texte 'Le soutien normal de Windows 10 a pris fin le 14 octobre 2025. Les mises à jour de sécurité prolongées (ESU), à activer dans Windows Update, vont jusqu''au 12 octobre 2027.' 10 '#B8C2F0'
+    Texte 'Le soutien normal de Windows 10 a pris fin le 14 octobre 2025. Les mises à jour de sécurité prolongées (ESU), à activer dans Windows Update, vont jusqu''au 12 octobre 2027.' 10 '#5B6B82'
     $criteres = CriteresWindows11
     foreach ($k in $criteres.Keys) {
         $marque = if ($null -eq $criteres[$k]) { 'Inconnu' } elseif ($criteres[$k]) { 'Oui' } else { 'Non' }
         Texte "   $k : $marque" 10
     }
     switch (VerdictWindows11 $criteres (AvisDeWindows)) {
-        'oui'      { Texte 'Recommandation : ton ordinateur est compatible. Passe à Windows 11.' 12 '#22C55E' 'Bold' }
-        'probable' { Texte 'Ton ordinateur semble compatible avec Windows 11. Confirme avec l''application officielle avant de continuer : le modèle du processeur compte aussi.' 12 '#22C55E' 'Bold' }
-        'refus'    { Texte 'Windows indique que cet ordinateur n''est pas compatible (souvent à cause du processeur). Garde Windows 10 avec les mises à jour ESU, ou prévois un remplacement.' 12 '#FFB020' 'Bold' }
-        'non'      { Texte 'Pas compatible pour le moment. Le TPM ou Secure Boot sont parfois seulement désactivés dans le BIOS : demande de l''aide avant d''y toucher.' 12 '#FFB020' 'Bold' }
+        'oui'      { Texte 'Recommandation : ton ordinateur est compatible. Passe à Windows 11.' 12 '#15803D' 'Bold' }
+        'probable' { Texte 'Ton ordinateur semble compatible avec Windows 11. Confirme avec l''application officielle avant de continuer : le modèle du processeur compte aussi.' 12 '#15803D' 'Bold' }
+        'refus'    { Texte 'Windows indique que cet ordinateur n''est pas compatible (souvent à cause du processeur). Garde Windows 10 avec les mises à jour ESU, ou prévois un remplacement.' 12 '#B45309' 'Bold' }
+        'non'      { Texte 'Pas compatible pour le moment. Le TPM ou Secure Boot sont parfois seulement désactivés dans le BIOS : demande de l''aide avant d''y toucher.' 12 '#B45309' 'Bold' }
     }
-    Texte 'Avant de changer de version, sauvegarde tes photos et documents.' 10 '#FFB020'
+    Texte 'Avant de changer de version, sauvegarde tes photos et documents.' 10 '#B45309'
     Bouton 'Application officielle « Contrôle d''intégrité du PC »' { Ouvrir 'https://aka.ms/GetPCHealthCheckApp' }
     Bouton 'Ouvrir Windows Update' { Ouvrir 'ms-settings:windowsupdate' }
 }
@@ -453,100 +498,199 @@ function LogicielsInstalles {
 
 $pagePerf = {
     Titre 'Logiciels et performance'
-    Texte 'Photo de ce qui se passe maintenant. Rien n''est modifié ni désinstallé.' 10 '#B8C2F0'
+    Texte 'Photo de ce qui se passe maintenant. Rien n''est modifié ni désinstallé.' 10 '#5B6B82'
     Bouton 'Analyser de nouveau' { Page $pagePerf }
     $coeurs = 0
     try {
         $os = Get-CimInstance Win32_OperatingSystem
         $total = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
         $pct = [int](100 * ($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / $os.TotalVisibleMemorySize)
-        Texte "Mémoire (RAM) : $total Go, utilisée à $pct %" 13 '#00E5FF' 'Bold'
+        Texte "Mémoire (RAM) : $total Go, utilisée à $pct %" 13 '#1D4ED8' 'Bold'
         Texte (AvisMemoire $total $pct)
     } catch { Texte 'Mémoire : impossible à lire.' }
     try {
         $cpus = @(Get-CimInstance Win32_Processor)
         $coeurs = [int]($cpus | Measure-Object NumberOfLogicalProcessors -Sum).Sum
         $charge = [int]($cpus | Measure-Object LoadPercentage -Average).Average
-        Texte "Processeur : $($cpus[0].Name), utilisé à $charge %" 13 '#00E5FF' 'Bold'
+        Texte "Processeur : $($cpus[0].Name), utilisé à $charge %" 13 '#1D4ED8' 'Bold'
         Texte (AvisProcesseur ([int]($cpus | Measure-Object NumberOfCores -Sum).Sum) $charge)
     } catch { Texte 'Processeur : impossible à lire.' }
 
-    Texte 'Ce qui prend le plus de mémoire' 14 '#00E5FF' 'Bold'
+    Texte 'Ce qui prend le plus de mémoire' 14 '#1D4ED8' 'Bold'
     $gros = @(Get-Process | Group-Object ProcessName | ForEach-Object { [pscustomobject]@{ nom = $_.Name; mo = [math]::Round(($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB) } } | Sort-Object mo -Descending | Select-Object -First 8)
     foreach ($p in $gros) {
-        Texte "$($p.nom) : environ $($p.mo) Mo" 11 '#FFFFFF' 'Bold'
+        Texte "$($p.nom) : environ $($p.mo) Mo" 11 '#1F2937' 'Bold'
         $cause = CauseLenteur $p.nom
-        if ($cause) { Texte $cause 9 '#B8C2F0' }
+        if ($cause) { Texte $cause 9 '#5B6B82' }
     }
 
-    Texte 'Ce qui utilise le processeur en ce moment' 14 '#00E5FF' 'Bold'
+    Texte 'Ce qui utilise le processeur en ce moment' 14 '#1D4ED8' 'Bold'
     try {
         $actifs = @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $_.Name -notmatch '^(_Total|Idle)$' } |
             ForEach-Object { [pscustomobject]@{ nom = ($_.Name -replace '#\d+$', ''); pct = $_.PercentProcessorTime / [math]::Max($coeurs, 1) } } |
             Group-Object nom | ForEach-Object { [pscustomobject]@{ nom = $_.Name; pct = [int]($_.Group | Measure-Object pct -Sum).Sum } } |
             Where-Object { $_.pct -ge 5 } | Sort-Object pct -Descending | Select-Object -First 5)
-        if (-not $actifs.Count) { Texte 'Aucun programme ne l''utilise beaucoup.' 10 '#B8C2F0' }
+        if (-not $actifs.Count) { Texte 'Aucun programme ne l''utilise beaucoup.' 10 '#5B6B82' }
         foreach ($p in $actifs) {
-            Texte "$($p.nom) : environ $($p.pct) %" 11 '#FFFFFF' 'Bold'
+            Texte "$($p.nom) : environ $($p.pct) %" 11 '#1F2937' 'Bold'
             $cause = CauseLenteur $p.nom
-            if ($cause) { Texte $cause 9 '#B8C2F0' }
+            if ($cause) { Texte $cause 9 '#5B6B82' }
         }
-    } catch { Texte 'Impossible à lire.' 10 '#B8C2F0' }
+    } catch { Texte 'Impossible à lire.' 10 '#5B6B82' }
 
     $installes = @(LogicielsInstalles)
-    Texte "Logiciels installés qui peuvent ralentir ($($installes.Count) logiciels analysés)" 14 '#00E5FF' 'Bold'
+    Texte "Logiciels installés qui peuvent ralentir ($($installes.Count) logiciels analysés)" 14 '#1D4ED8' 'Bold'
     $signales = @($installes | Where-Object { CauseLenteur $_ })
-    if (-not $signales.Count) { Texte 'Aucun logiciel reconnu comme gourmand.' 10 '#B8C2F0' }
+    if (-not $signales.Count) { Texte 'Aucun logiciel reconnu comme gourmand.' 10 '#5B6B82' }
     foreach ($n in $signales) {
-        Texte $n 11 '#FFFFFF' 'Bold'
-        Texte (CauseLenteur $n) 9 '#B8C2F0'
+        Texte $n 11 '#1F2937' 'Bold'
+        Texte (CauseLenteur $n) 9 '#5B6B82'
     }
-    Texte 'Ne désinstalle pas un logiciel que tu ne connais pas : demande de l''aide avant.' 10 '#FFB020'
+    Texte 'Ne désinstalle pas un logiciel que tu ne connais pas : demande de l''aide avant.' 10 '#B45309'
     Bouton 'Programmes qui démarrent avec Windows' { Ouvrir 'ms-settings:startupapps' }
     Bouton 'Désinstaller un programme' { Ouvrir 'ms-settings:appsfeatures' }
 }
 
 # ---------- Bilan de santé (lecture seulement) ----------
-$pageBilan = {
-    Titre 'Bilan de santé'
-    Texte 'Ce bilan regarde seulement. Il ne change rien sur ton ordinateur.' 10 '#B8C2F0'
+# Chaque constat : ok ($true, $false, ou $null si illisible), texte, et conseil quand ce n'est pas ok.
+function Constat($ok, $texte, $conseil = '') { [pscustomobject]@{ ok = $ok; texte = $texte; conseil = $conseil } }
+function ConstatsSante {
     try {
         $c = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'"
         $pct = [int](100 * $c.FreeSpace / $c.Size)
-        Etat ($pct -gt 10) "Espace libre sur C: : $(Go $c.FreeSpace) Go sur $(Go $c.Size) Go ($pct %)"
-    } catch { Texte 'Espace du disque : impossible à lire.' }
+        Constat ($pct -gt 10) "Espace libre sur C: : $(Go $c.FreeSpace) Go sur $(Go $c.Size) Go ($pct %)" 'Libère de l''espace : vide la corbeille, retire les programmes inutiles et déplace les vidéos.'
+    } catch { NoterErreur 'Bilan : espace disque' $_; Constat $null 'Espace du disque : impossible à lire.' }
     try {
         foreach ($d in Get-PhysicalDisk) {
-            Etat (($d.MediaType -ne 'HDD') -and ($d.HealthStatus -eq 'Healthy')) "Disque $($d.FriendlyName) : type $($d.MediaType), état $($d.HealthStatus)"
+            $conseil = if ($d.HealthStatus -ne 'Healthy') { 'Sauvegarde tes fichiers dès maintenant et fais vérifier ce disque.' } else { 'Un disque SSD rendrait l''ordinateur beaucoup plus rapide.' }
+            Constat (($d.MediaType -ne 'HDD') -and ($d.HealthStatus -eq 'Healthy')) "Disque $($d.FriendlyName) : type $($d.MediaType), état $($d.HealthStatus)" $conseil
         }
-    } catch { Texte 'Type de disque : impossible à lire.' }
+    } catch { NoterErreur 'Bilan : type de disque' $_; Constat $null 'Type de disque : impossible à lire.' }
     try {
         $ram = Go (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
-        Etat ($ram -ge 8) "Mémoire : $ram Go (8 Go ou plus est recommandé)"
-    } catch { Texte 'Mémoire : impossible à lire.' }
+        Constat ($ram -ge 8) "Mémoire : $ram Go (8 Go ou plus est recommandé)" 'Ajouter de la mémoire aiderait quand plusieurs programmes sont ouverts.'
+    } catch { NoterErreur 'Bilan : mémoire' $_; Constat $null 'Mémoire : impossible à lire.' }
     try {
         $av = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct)
-        Etat ($av.Count -gt 0) "Antivirus détecté : $(($av.displayName | Select-Object -Unique) -join ', ')"
-    } catch { Texte 'Antivirus : impossible à lire.' }
+        Constat ($av.Count -gt 0) "Antivirus détecté : $(($av.displayName | Select-Object -Unique) -join ', ')" 'Active Microsoft Defender dans Sécurité Windows.'
+    } catch { NoterErreur 'Bilan : antivirus' $_; Constat $null 'Antivirus : impossible à lire.' }
     try {
         $os = Get-CimInstance Win32_OperatingSystem
         $jours = [int]((Get-Date) - $os.LastBootUpTime).TotalDays
-        Etat ($jours -lt 7) "Dernier redémarrage complet : il y a $jours jour(s)"
-    } catch { Texte 'Dernier redémarrage : impossible à lire.' }
-    Texte 'Version de Windows' 14 '#00E5FF' 'Bold'
+        Constat ($jours -lt 7) "Dernier redémarrage complet : il y a $jours jour(s)" 'Utilise « Redémarrer » (et non « Arrêter ») environ une fois par semaine.'
+    } catch { NoterErreur 'Bilan : redémarrage' $_; Constat $null 'Dernier redémarrage : impossible à lire.' }
+}
+
+# ---------- Rapport de santé à imprimer ou enregistrer en PDF ----------
+function Html($t) { [System.Net.WebUtility]::HtmlEncode("$t") }
+function HtmlRapport($infos, $constats, $logo) {
+    $lignes = foreach ($i in $infos.Keys) { "<tr><th>$(Html $i)</th><td>$(Html $infos[$i])</td></tr>" }
+    $points = foreach ($c in $constats) {
+        $classe = if ($null -eq $c.ok) { 'inconnu' } elseif ($c.ok) { 'ok' } else { 'voir' }
+        $mot = @{ ok = 'OK'; voir = 'À vérifier'; inconnu = 'Inconnu' }[$classe]
+        $conseil = if ($classe -eq 'voir' -and $c.conseil) { "<div class='conseil'>$(Html $c.conseil)</div>" } else { '' }
+        "<tr><td class='$classe'>$mot</td><td>$(Html $c.texte)$conseil</td></tr>"
+    }
+    $image = if ($logo) { "<img src='data:image/png;base64,$logo' alt=''>" } else { '' }
+@"
+<!DOCTYPE html>
+<html lang="fr-CA"><head><meta charset="utf-8"><title>Rapport de santé RépareToi</title>
+<style>
+body{font-family:'Segoe UI',Arial,sans-serif;color:#1f2937;max-width:720px;margin:24px auto;padding:0 16px;font-size:14px}
+header{display:flex;align-items:center;gap:14px;border-bottom:3px solid #2563eb;padding-bottom:12px}
+header img{width:56px;height:56px}
+h1{margin:0;font-size:22px;color:#0f172a}
+h2{font-size:15px;color:#1d4ed8;margin:22px 0 6px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid #e2e8f0;vertical-align:top}
+th{width:170px;font-weight:600}
+td.ok,td.voir,td.inconnu{width:90px;font-weight:700}
+.ok{color:#15803d}.voir{color:#b45309}.inconnu{color:#5b6b82}
+.conseil{color:#5b6b82;margin-top:3px}
+.notes{border:1px solid #cbd5e1;border-radius:6px;height:110px}
+footer{margin-top:24px;font-size:12px;color:#5b6b82}
+button{margin-top:16px;padding:9px 18px;background:#2563eb;color:#fff;border:0;border-radius:6px;cursor:pointer}
+@media print{button{display:none}body{margin:0}}
+</style></head><body>
+<header>$image<div><h1>Rapport de santé de l'ordinateur</h1><div>RépareToi $(Html $version)</div></div></header>
+<button onclick="window.print()">Imprimer ou enregistrer en PDF</button>
+<h2>Ordinateur</h2><table>$($lignes -join "`n")</table>
+<h2>Résultats</h2><table>$($points -join "`n")</table>
+<h2>Notes du technicien</h2><div class="notes"></div>
+<footer>RSL Informatique &middot; service@rslinformatique.ca<br>Ce rapport décrit l'état de l'ordinateur au moment de sa création. Il ne remplace pas une vérification complète.</footer>
+</body></html>
+"@
+}
+
+function CreerRapport {
+    $f.Cursor = 'WaitCursor'
+    $infos = [ordered]@{ 'Date' = (Get-Date -Format 'yyyy-MM-dd HH:mm'); 'Nom de l''ordinateur' = $env:COMPUTERNAME }
+    try { $cs = Get-CimInstance Win32_ComputerSystem; $infos['Modèle'] = "$($cs.Manufacturer) $($cs.Model)" } catch { NoterErreur 'Rapport : modèle' $_ }
+    try { $infos['Processeur'] = @(Get-CimInstance Win32_Processor)[0].Name } catch { NoterErreur 'Rapport : processeur' $_ }
+    $constats = @(ConstatsSante)
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem
+        $infos['Windows'] = "$($os.Caption) (build $($os.BuildNumber))"
+        $n = [int]$os.BuildNumber
+        if ($n -ge 22000) { $constats += Constat $true 'Windows 11' }
+        else {
+            $conseil = 'Vérifie la compatibilité avec Windows 11 dans le Bilan de santé. Sinon, active les mises à jour prolongées (ESU).'
+            if ($n -ge 10240) {
+                $conseil = switch (VerdictWindows11 (CriteresWindows11) (AvisDeWindows)) {
+                    'oui'      { 'Cet ordinateur est compatible : passe à Windows 11.' }
+                    'probable' { 'Semble compatible avec Windows 11 : à confirmer avec l''application officielle.' }
+                    default    { 'Pas compatible pour le moment : active les mises à jour prolongées (ESU) ou prévois un remplacement.' }
+                }
+            }
+            $constats += Constat $false "$($os.Caption) : le soutien normal est terminé" $conseil
+        }
+    } catch { NoterErreur 'Rapport : Windows' $_ }
+    $logo = ''
+    try { $logo = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $dossier 'logo.png'))) } catch { }
+    $destination = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'RepareToi'
+    [void](New-Item -ItemType Directory -Path $destination -Force -ErrorAction Stop)
+    $fichier = Join-Path $destination "Rapport-sante-$(Get-Date -Format 'yyyy-MM-dd-HHmm').html"
+    Set-Content -LiteralPath $fichier -Value (HtmlRapport $infos $constats $logo) -Encoding UTF8 -ErrorAction Stop
+    $f.Cursor = 'Default'
+    Ouvrir $fichier
+}
+
+$pageJournal = {
+    Titre 'Journal des erreurs'
+    Texte 'Quand quelque chose ne fonctionne pas, RépareToi le note ici. Rien n''est envoyé automatiquement : c''est toi qui choisis de transmettre le fichier.' 10 '#5B6B82'
+    if (-not (Test-Path -LiteralPath $fichierJournal)) { Texte 'Aucune erreur notée. Tout va bien.' 11 '#15803D' }
+    else {
+        Texte ((Get-Content -LiteralPath $fichierJournal -Encoding UTF8 -Tail 15) -join "`n") 9
+        Bouton 'Enregistrer une copie sur le Bureau' {
+            $copie = Join-Path ([Environment]::GetFolderPath('Desktop')) 'RepareToi-journal.txt'
+            Copy-Item -LiteralPath $fichierJournal -Destination $copie -Force -ErrorAction Stop
+            Message 'Le fichier RepareToi-journal.txt est sur ton Bureau. Tu peux le joindre à un courriel à service@rslinformatique.ca.'
+        }
+        Bouton 'Effacer le journal' { Remove-Item -LiteralPath $fichierJournal -Force; Page $pageJournal }
+    }
+    Bouton 'Retour au bilan de santé' { Page $pageBilan }
+}
+
+$pageBilan = {
+    Titre 'Bilan de santé'
+    Texte 'Ce bilan regarde seulement. Il ne change rien sur ton ordinateur.' 10 '#5B6B82'
+    foreach ($c in ConstatsSante) { if ($null -eq $c.ok) { Texte $c.texte } else { Etat $c.ok $c.texte } }
+    Texte 'Version de Windows' 14 '#1D4ED8' 'Bold'
     try { SectionWindows } catch { Texte 'Version de Windows : impossible à lire.' }
     Bouton 'C''est quoi mon ordi ? (détails et envoi au compte)' {
         $suite = if (SessionValide) { ' -Connecte' } else { '' }
         Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$dossier\MonOrdi.ps1`"$suite"
     }
+    Bouton 'Créer le rapport de santé (imprimer ou PDF)' { CreerRapport }
     Bouton 'Scanner les logiciels et la performance' { Page $pagePerf }
     Bouton 'Voir les solutions : ordinateur lent' { Ouvrir ($site + '#/ordinateur-lent') }
+    Bouton 'Un problème avec RépareToi ? Journal des erreurs' { Page $pageJournal }
 }
 
 # ---------- Analyses ----------
 $pageScan = {
     Titre 'Analyser mon ordinateur'
-    Texte 'L''avancement s''affiche dans une fenêtre RépareToi. Une analyse peut rester silencieuse plusieurs minutes.' 10 '#B8C2F0'
+    Texte 'L''avancement s''affiche dans une fenêtre RépareToi. Une analyse peut rester silencieuse plusieurs minutes.' 10 '#5B6B82'
     Bouton 'Analyse antivirus rapide (Microsoft Defender)' {
         Executer 'Analyse antivirus rapide' 'Write-Host "Analyse rapide en cours..."; try { Start-MpScan -ScanType QuickScan -ErrorAction Stop; Write-Host "Terminé. Ouvre Sécurité Windows pour voir le résultat." } catch { Write-Host "Defender ne peut pas analyser. Si tu as un autre antivirus, utilise le sien." }'
     }
@@ -568,11 +712,11 @@ $pageScan = {
 # Alimentation : sur le secteur ou sur la batterie.
 function EtatAlimentation($p) {
     $pct = if ($p.BatteryLifePercent -ge 0 -and $p.BatteryLifePercent -le 1) { " ($([int](100 * $p.BatteryLifePercent)) %)" } else { '' }
-    if ("$($p.BatteryChargeStatus)" -match 'NoSystemBattery') { return @{ texte = 'Alimentation : branché (aucune batterie détectée).'; couleur = '#22C55E' } }
+    if ("$($p.BatteryChargeStatus)" -match 'NoSystemBattery') { return @{ texte = 'Alimentation : branché (aucune batterie détectée).'; couleur = '#15803D' } }
     switch ("$($p.PowerLineStatus)") {
-        'Online'  { @{ texte = "Alimentation : branché au courant$pct."; couleur = '#22C55E' } }
-        'Offline' { @{ texte = "Alimentation : sur la batterie$pct. Branche l'ordinateur avant de faire les mises à jour."; couleur = '#FFB020' } }
-        default   { @{ texte = 'Alimentation : impossible à déterminer.'; couleur = '#B8C2F0' } }
+        'Online'  { @{ texte = "Alimentation : branché au courant$pct."; couleur = '#15803D' } }
+        'Offline' { @{ texte = "Alimentation : sur la batterie$pct. Branche l'ordinateur avant de faire les mises à jour."; couleur = '#B45309' } }
+        default   { @{ texte = 'Alimentation : impossible à déterminer.'; couleur = '#5B6B82' } }
     }
 }
 function RafraichirAlimentation {
@@ -589,10 +733,10 @@ $minuteriePile.Start()
 
 $pageMaj = {
     Titre 'Mises à jour'
-    Texte 'Alimentation : vérification...' 12 '#B8C2F0' 'Bold'
+    Texte 'Alimentation : vérification...' 12 '#5B6B82' 'Bold'
     $script:pile = $zone.Controls[$zone.Controls.Count - 1]
     RafraichirAlimentation
-    Texte 'Branche ton ordinateur portable et enregistre ton travail avant de commencer.' 10 '#B8C2F0'
+    Texte 'Branche ton ordinateur portable et enregistre ton travail avant de commencer.' 10 '#5B6B82'
     Bouton 'Ouvrir Windows Update' { Ouvrir 'ms-settings:windowsupdate' }
     Bouton 'Voir les programmes à mettre à jour' {
         if (Get-Command winget -ErrorAction SilentlyContinue) { Executer 'Programmes à mettre à jour' 'winget upgrade --accept-source-agreements' -encodage 'UTF8' }
@@ -643,7 +787,7 @@ function Lien($t, $url, $parent) {
     $b.Text = $t
     $b.Size = New-Object Drawing.Size(270, 34)
     $b.FlatStyle = 'Flat'
-    $b.ForeColor = Couleur '#00E5FF'
+    $b.ForeColor = Couleur '#1D4ED8'
     $b.Font = Police 9 'Bold'
     $b.Tag = $url
     $b.Add_Click({ Ouvrir $this.Tag })
@@ -663,9 +807,9 @@ $pourquoi = @{
 }
 
 function Appareil($nom, $detail, $id, $erreur, $raison) {
-    if ($erreur) { Texte "À VÉRIFIER  -  $nom" 11 '#FFB020' 'Bold' } else { Texte $nom 11 '#FFFFFF' 'Bold' }
-    if ($detail) { Texte $detail 9 '#B8C2F0' }
-    if ($raison) { Texte "Pourquoi le garder à jour : $raison" 9 '#FFFFFF' }
+    if ($erreur) { Texte "À VÉRIFIER  -  $nom" 11 '#B45309' 'Bold' } else { Texte $nom 11 '#1F2937' 'Bold' }
+    if ($detail) { Texte $detail 9 '#5B6B82' }
+    if ($raison) { Texte "Pourquoi le garder à jour : $raison" 9 '#1F2937' }
     $rangee = New-Object Windows.Forms.FlowLayoutPanel
     $rangee.AutoSize = $true
     $rangee.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 14)
@@ -754,12 +898,12 @@ $pagePilotes = {
     else { Texte 'Fabricant non reconnu. Si c''est un ordinateur assemblé, cherche le modèle de la carte mère sur le site de son fabricant.' }
     Bouton 'Pilotes proposés par Windows (mises à jour facultatives)' { Ouvrir 'ms-settings:windowsupdate-optionalupdates' }
     Bouton 'Ouvrir le Gestionnaire de périphériques' { Ouvrir 'devmgmt.msc' }
-    Texte 'Outils officiels pour cet ordinateur' 15 '#00E5FF' 'Bold'
+    Texte 'Outils officiels pour cet ordinateur' 15 '#1D4ED8' 'Bold'
     $pieces = @(Get-CimInstance Win32_PnPEntity | ForEach-Object { $_.PNPDeviceID } | Where-Object { $_ -match '^PCI' })
     $script:outils = @{}
     $trouves = @(OutilsOfficiels $s.Manufacturer $pieces)
-    if (-not $trouves.Count) { Texte 'Aucun outil officiel reconnu pour ce modèle. Utilise Windows Update ci-dessous.' 10 '#B8C2F0' }
-    else { Texte 'Ces outils viennent du fabricant. Ils analysent l''ordinateur, puis téléchargent et installent les pilotes qui conviennent. Après l''installation, ouvre-les depuis le menu Démarrer.' 10 '#B8C2F0' }
+    if (-not $trouves.Count) { Texte 'Aucun outil officiel reconnu pour ce modèle. Utilise Windows Update ci-dessous.' 10 '#5B6B82' }
+    else { Texte 'Ces outils viennent du fabricant. Ils analysent l''ordinateur, puis téléchargent et installent les pilotes qui conviennent. Après l''installation, ouvre-les depuis le menu Démarrer.' 10 '#5B6B82' }
     foreach ($o in $trouves) {
         $titre = if ($o.id) { "Installer $($o.nom)" } else { "Page officielle : $($o.nom)" }
         $titre = $titre.Replace('&', '&&')
@@ -772,16 +916,16 @@ $pagePilotes = {
             }
         }
     }
-    Texte 'Nouvelles versions' 15 '#00E5FF' 'Bold'
-    Texte 'Windows Update vérifie quels pilotes il offre pour ton ordinateur. Le fabricant peut parfois en avoir de plus récents sur son site.' 10 '#B8C2F0'
+    Texte 'Nouvelles versions' 15 '#1D4ED8' 'Bold'
+    Texte 'Windows Update vérifie quels pilotes il offre pour ton ordinateur. Le fabricant peut parfois en avoir de plus récents sur son site.' 10 '#5B6B82'
     Bouton 'Chercher de nouveaux pilotes' { Executer 'Recherche de nouveaux pilotes' $cherchePilotes -encodage 'UTF8' }
     Bouton 'Télécharger et installer (administrateur)' {
         if (Confirmer 'Les pilotes proposés par Windows Update seront téléchargés et installés. Enregistre ton travail et branche ton portable. L''écran peut clignoter. Tu acceptes les conditions de ces pilotes. Continuer ?') {
             Executer 'Installation des pilotes' $installePilotes -Admin -encodage 'UTF8'
         }
     }
-    Texte 'Périphériques' 15 '#00E5FF' 'Bold'
-    Texte 'Utilise d''abord la page du fabricant de l''ordinateur et Windows Update. Les liens ci-dessous servent si un appareil ne fonctionne pas. Le programme ne peut pas savoir s''il existe une version plus récente.' 10 '#B8C2F0'
+    Texte 'Périphériques' 15 '#1D4ED8' 'Bold'
+    Texte 'Utilise d''abord la page du fabricant de l''ordinateur et Windows Update. Les liens ci-dessous servent si un appareil ne fonctionne pas. Le programme ne peut pas savoir s''il existe une version plus récente.' 10 '#5B6B82'
     $pilotes = @(Get-CimInstance Win32_PnPSignedDriver)
     $problemes = @(Get-CimInstance Win32_PnPEntity | Where-Object { $_.ConfigManagerErrorCode -ne 0 })
     if ($problemes.Count -eq 0) { Etat $true 'Windows ne signale aucun appareil en erreur.' }
@@ -800,7 +944,7 @@ $pagePilotes = {
     }
     $imprimantes = @(Get-CimInstance Win32_Printer | Where-Object { $_.Name -notmatch 'PDF|XPS|Fax|OneNote' })
     foreach ($i in $imprimantes) { Appareil $i.Name "Imprimante  -  $($i.DriverName)" '' $false $pourquoi.Imprimante }
-    Texte 'Évite les programmes « mise à jour de pilotes » trouvés sur Internet. Prends les pilotes chez le fabricant ou par Windows.' 10 '#FFB020'
+    Texte 'Évite les programmes « mise à jour de pilotes » trouvés sur Internet. Prends les pilotes chez le fabricant ou par Windows.' 10 '#B45309'
 }
 
 # ---------- Entretien ----------
@@ -862,11 +1006,11 @@ Write-Output "Fini."
 
 $pageLogiciels = {
     Titre 'Logiciels'
-    Texte 'Coche les logiciels voulus, puis clique sur « Installer la sélection ». Ils sont téléchargés avec winget, l''outil de Microsoft.' 10 '#B8C2F0'
+    Texte 'Coche les logiciels voulus, puis clique sur « Installer la sélection ». Ils sont téléchargés avec winget, l''outil de Microsoft.' 10 '#5B6B82'
     $script:cases = @()
     $categorie = ''
     foreach ($l in $logiciels) {
-        if ($l[0] -ne $categorie) { $categorie = $l[0]; Texte $categorie 13 '#00E5FF' 'Bold' }
+        if ($l[0] -ne $categorie) { $categorie = $l[0]; Texte $categorie 13 '#1D4ED8' 'Bold' }
         $rangee = New-Object Windows.Forms.FlowLayoutPanel
         $rangee.AutoSize = $true
         $rangee.WrapContents = $false
@@ -879,7 +1023,7 @@ $pageLogiciels = {
         $lienSite = New-Object Windows.Forms.LinkLabel
         $lienSite.Text = 'Site officiel'
         $lienSite.Tag = $l[3]
-        $lienSite.LinkColor = Couleur '#00E5FF'
+        $lienSite.LinkColor = Couleur '#1D4ED8'
         $lienSite.AutoSize = $true
         $lienSite.Margin = New-Object Windows.Forms.Padding(0, 6, 0, 0)
         $lienSite.Add_LinkClicked({ Ouvrir $this.Tag })
@@ -1039,7 +1183,7 @@ function EnvoyerOrdi($infos) {
 }
 
 function Champ($libelle, [switch]$Secret) {
-    Texte $libelle 10 '#B8C2F0'
+    Texte $libelle 10 '#5B6B82'
     $t = New-Object Windows.Forms.TextBox
     $t.Width = 420
     $t.Font = Police 12
@@ -1063,9 +1207,9 @@ $script:inscription = $false
 $pageCompte = {
     Titre 'Mon compte'
     if (-not (SessionValide)) {
-        Texte 'C''est le même compte que sur le site. Ton mot de passe est envoyé de façon chiffrée au service de connexion (Google Firebase) et n''est pas enregistré sur l''ordinateur.' 10 '#B8C2F0'
+        Texte 'C''est le même compte que sur le site. Ton mot de passe est envoyé de façon chiffrée au service de connexion (Google Firebase) et n''est pas enregistré sur l''ordinateur.' 10 '#5B6B82'
         if ($script:inscription) {
-            Texte 'Créer un compte' 14 '#00E5FF' 'Bold'
+            Texte 'Créer un compte' 14 '#1D4ED8' 'Bold'
             $script:champNom = Champ 'Nom'
             $script:champCourriel = Champ 'Courriel'
             $script:champPasse = Champ 'Mot de passe (au moins 6 caractères)' -Secret
@@ -1110,8 +1254,8 @@ $pageCompte = {
             }
         }
     } elseif (-not $script:session.verifie) {
-        Texte "Connecté : $($script:session.courriel)" 12 '#FFFFFF' 'Bold'
-        Texte 'Vérifie ton courriel : clique sur le lien que tu as reçu, puis reviens ici. Regarde aussi les indésirables.' 11 '#FFB020'
+        Texte "Connecté : $($script:session.courriel)" 12 '#1F2937' 'Bold'
+        Texte 'Vérifie ton courriel : clique sur le lien que tu as reçu, puis reviens ici. Regarde aussi les indésirables.' 11 '#B45309'
         Bouton 'J''ai cliqué sur le lien' {
             $script:session.verifie = CourrielVerifie
             if ($script:session.verifie) { Page $pageCompte } else { Message 'Le courriel n''est pas encore vérifié.' }
@@ -1121,11 +1265,11 @@ $pageCompte = {
         }
         Bouton 'Me déconnecter' { Deconnecter; Page $pageCompte }
     } else {
-        Texte "Connecté : $($script:session.courriel)" 12 '#22C55E' 'Bold'
+        Texte "Connecté : $($script:session.courriel)" 12 '#15803D' 'Bold'
         Bouton 'Voir mon profil' { Page $pageProfil }
         $script:infos = InfosOrdi
         Texte 'Voici ce qui sera ajouté à ton profil :' 11
-        foreach ($k in $script:infos.Keys) { Texte "$($script:infos[$k])" 9 '#B8C2F0' }
+        foreach ($k in $script:infos.Keys) { Texte "$($script:infos[$k])" 9 '#5B6B82' }
         Bouton 'Ajouter cet ordinateur à mon profil' {
             if (-not (SessionValide)) { Message 'La session est expirée. Reconnecte-toi.'; Page $pageCompte; return }
             try {
@@ -1153,9 +1297,9 @@ function Jour($ms) {
 function Joindre2($valeurs) { @($valeurs | Where-Object { "$_" }) -join '  -  ' }
 
 function Section($titre, $elements, $vide, $format) {
-    Texte $titre 14 '#00E5FF' 'Bold'
+    Texte $titre 14 '#1D4ED8' 'Bold'
     $liste = @($elements | Where-Object { $_ })
-    if ($liste.Count -eq 0) { Texte $vide 10 '#B8C2F0'; return }
+    if ($liste.Count -eq 0) { Texte $vide 10 '#5B6B82'; return }
     foreach ($x in $liste) { Texte (& $format $x) 10 }
 }
 
@@ -1176,9 +1320,9 @@ $pageProfil = {
         $questions = Lire "questions/$uid"
         $contenu = Lire 'contenu/serviceTech'
         $credits = if ($contenu -eq $true) { Lire "credits/$uid" }
-    } catch { Texte 'Impossible de lire ton profil. Vérifie ta connexion Internet, puis reconnecte-toi.' 11 '#FFB020'; return }
+    } catch { Texte 'Impossible de lire ton profil. Vérifie ta connexion Internet, puis reconnecte-toi.' 11 '#B45309'; return }
 
-    Texte 'Mes informations' 14 '#00E5FF' 'Bold'
+    Texte 'Mes informations' 14 '#1D4ED8' 'Bold'
     Texte "Nom : $($moi.nom)`nCourriel : $($script:session.courriel)`nTéléphone : $($moi.telephone)"
 
     if ($contenu -eq $true) {
@@ -1449,15 +1593,15 @@ function FichesDe($categorie) {
 $pageCategorie = {
     Titre $script:categorie
     Bouton 'Retour aux solutions' { Page $pageSolutions }
-    Texte 'Odeur de brûlé ou batterie gonflée : arrête, et débranche seulement si c''est sans danger.' 10 '#FFB020'
+    Texte 'Odeur de brûlé ou batterie gonflée : arrête, et débranche seulement si c''est sans danger.' 10 '#B45309'
     foreach ($x in (FichesDe $script:categorie)) {
-        Texte $x.titre 13 '#00E5FF' 'Bold'
+        Texte $x.titre 13 '#1D4ED8' 'Bold'
         Texte $x.texte 11
         if ("$($x.lien)" -match '^https://') {
             $l = New-Object Windows.Forms.LinkLabel
             $l.Text = 'Ouvrir le site'
             $l.Tag = "$($x.lien)"
-            $l.LinkColor = Couleur '#00E5FF'
+            $l.LinkColor = Couleur '#1D4ED8'
             $l.AutoSize = $true
             $l.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 14)
             $l.Add_LinkClicked({ Ouvrir $this.Tag })
@@ -1471,17 +1615,17 @@ $pageSolutions = {
     Bouton 'Actualiser' { Page $pageSolutions }
     $publiees = SolutionsPubliees
     try { $script:fichesSite = Invoke-RestMethod -Uri "$base/contenu/solutions.json" -TimeoutSec 8 } catch { }
-    Texte 'Choisis un sujet' 14 '#00E5FF' 'Bold'
+    Texte 'Choisis un sujet' 14 '#1D4ED8' 'Bold'
     foreach ($c in $fichesBase.PSObject.Properties.Name) {
         Bouton $c { $script:categorie = $this.Text; Page $pageCategorie }
     }
-    Texte 'Solutions publiées par RépareToi' 14 '#00E5FF' 'Bold'
-    if ($null -eq $publiees) { Texte 'Sans Internet, les nouvelles solutions ne peuvent pas être affichées.' 10 '#B8C2F0'; return }
-    if (-not $publiees.Count) { Texte 'Aucune solution publiée pour le moment.' 10 '#B8C2F0' }
+    Texte 'Solutions publiées par RépareToi' 14 '#1D4ED8' 'Bold'
+    if ($null -eq $publiees) { Texte 'Sans Internet, les nouvelles solutions ne peuvent pas être affichées.' 10 '#5B6B82'; return }
+    if (-not $publiees.Count) { Texte 'Aucune solution publiée pour le moment.' 10 '#5B6B82' }
     $vues = VuesConnues
     foreach ($x in $publiees) {
-        if ($null -ne $vues -and $vues -notcontains $x.cle) { Texte "NOUVEAU  -  $($x.titre)" 12 '#FFB020' 'Bold' }
-        else { Texte $x.titre 12 '#FFFFFF' 'Bold' }
+        if ($null -ne $vues -and $vues -notcontains $x.cle) { Texte "NOUVEAU  -  $($x.titre)" 12 '#B45309' 'Bold' }
+        else { Texte $x.titre 12 '#1F2937' 'Bold' }
         Texte $x.solution 11
     }
     NoterVues @($publiees | ForEach-Object { $_.cle })
@@ -1525,10 +1669,20 @@ Bouton 'Logiciels' { Page $pageLogiciels } $menu 196
 Bouton 'Mon compte' { Page $pageCompte } $menu 196
 Bouton 'Site RépareToi' { Ouvrir $site } $menu 196
 
+$pagesMenu = @{ 'Bilan de santé' = $pageBilan; 'Analyser' = $pageScan; 'Mises à jour' = $pageMaj; 'Pilotes' = $pagePilotes; 'Réparer et nettoyer' = $pageEntretien; 'Solutions' = $pageSolutions; 'Apprendre Windows' = $pageApprendre; 'Logiciels' = $pageLogiciels; 'Mon compte' = $pageCompte }
+foreach ($b in @($menu.Controls | Where-Object { $_ -is [Windows.Forms.Button] })) {
+    $b.BackColor = Couleur '#0F172A'
+    $b.ForeColor = Couleur '#E2E8F0'
+    $b.FlatAppearance.BorderSize = 0
+    $b.FlatAppearance.MouseOverBackColor = Couleur '#1E293B'
+    $b.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 3)
+    if ($pagesMenu[$b.Text]) { $script:boutonsMenu += [pscustomobject]@{ bouton = $b; page = $pagesMenu[$b.Text] } }
+}
+
 $numero = New-Object Windows.Forms.LinkLabel
 $numero.Text = $version
 $numero.Font = Police 9
-$numero.LinkColor = Couleur '#B8C2F0'
+$numero.LinkColor = Couleur '#94A3B8'
 $numero.Add_LinkClicked({ AfficherNouveautes })
 $numero.TextAlign = 'MiddleCenter'
 $numero.Size = New-Object Drawing.Size(196, 30)
@@ -1536,7 +1690,7 @@ $menu.Controls.Add($numero)
 
 $verifier = New-Object Windows.Forms.LinkLabel
 $verifier.Text = 'Vérifier les mises à jour'
-$verifier.LinkColor = Couleur '#00E5FF'
+$verifier.LinkColor = Couleur '#60A5FA'
 $verifier.TextAlign = 'MiddleCenter'
 $verifier.Size = New-Object Drawing.Size(196, 26)
 $verifier.Add_LinkClicked({ ChercherMaj })
@@ -1609,6 +1763,8 @@ $script:icone.Visible = $true
 $menuTray = New-Object Windows.Forms.ContextMenuStrip
 $itemOuvrir = $menuTray.Items.Add('Ouvrir RépareToi')
 $itemOuvrir.Add_Click({ MontrerFenetre })
+$journalTray = $menuTray.Items.Add('Journal des erreurs')
+$journalTray.Add_Click({ MontrerFenetre; Page $pageJournal })
 $majTray = $menuTray.Items.Add('Vérifier les mises à jour')
 $majTray.Add_Click({ MontrerFenetre; ChercherMaj })
 if (Test-Path -LiteralPath $exeInstalle) {
