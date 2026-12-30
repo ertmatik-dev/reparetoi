@@ -548,7 +548,20 @@ class Accueil extends StatelessWidget {
       ]);
 }
 
-Widget grille(List<Widget> tuiles) => LayoutBuilder(
+// Tuiles cachées quand le service de techniciens est éteint.
+const tuilesTech = {
+  'Nos techniciens', 'Demander de l’aide', 'Devenir technicien', //
+  'Mes factures', 'Mes rendez-vous', 'Rapports et soumissions',
+};
+
+Widget grille(List<Widget> tuiles) => ValueListenableBuilder<bool>(
+    valueListenable: serviceTech,
+    builder: (context, actif, _) => grilleDe([
+          for (final t in tuiles)
+            if (actif || t is! Tuile || !tuilesTech.contains(t.nom)) t
+        ]));
+
+Widget grilleDe(List<Widget> tuiles) => LayoutBuilder(
       builder: (context, place) => GridView.extent(
         maxCrossAxisExtent: place.maxWidth < 280 ? 280 : 220,
         childAspectRatio: place.maxWidth < 280 ? 1.6 : 1,
@@ -976,10 +989,11 @@ class Solutions extends StatelessWidget {
           child: const Text('C’est réglé'),
         ),
         const SizedBox(height: 8),
-        OutlinedButton(
+        SiTech(
+            child: OutlinedButton(
           onPressed: () => aller(context, Contact(service)),
           child: const Text('Trouver un technicien'),
-        ),
+        )),
       ]));
 }
 
@@ -1115,7 +1129,11 @@ class _FormulaireState extends State<Formulaire> {
       );
 
   @override
-  Widget build(BuildContext context) => Membres(
+  Widget build(BuildContext context) => SiTech(
+      sinon: const PasEncore(),
+      child: Builder(builder: contenuTech));
+
+  Widget contenuTech(BuildContext context) => Membres(
       () => Page(
       'Demander de l’aide',
       envoye
@@ -1336,11 +1354,12 @@ class TopWindows extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 16),
-        OutlinedButton(
+        SiTech(
+            child: OutlinedButton(
           onPressed: () =>
               aller(context, const Contact('Problème Windows')),
           child: const Text('Trouver un technicien'),
-        ),
+        )),
       ]));
 }
 
@@ -1847,11 +1866,12 @@ class _MonOrdiState extends State<MonOrdi> {
                 'Espace libre : Paramètres, Système, Stockage.\n'
                 'Type de disque : Ctrl + Maj + Échap, Performance, Disque.'),
           ]),
-      OutlinedButton(
+      SiTech(
+          child: OutlinedButton(
         onPressed: () =>
             aller(context, const Contact('C’est quoi mon ordi ?')),
         child: const Text('Demander de l’aide'),
-      ),
+      )),
     ]);
   }
 }
@@ -1980,10 +2000,11 @@ class Joindre extends StatelessWidget {
           onPressed: () => ouvrirLien(context, facebookRsl),
         ),
         const SizedBox(height: 8),
-        FilledButton(
+        SiTech(
+            child: FilledButton(
           onPressed: () => aller(context, const Contact('Question générale')),
           child: const Text('Demander de l’aide'),
-        ),
+        )),
       ]));
 }
 
@@ -2031,6 +2052,7 @@ Future<void> compter() async {
     base('contenu').onValue.listen((e) {
       final v = e.snapshot.value;
       contenuSite = v is Map ? v : {};
+      serviceTech.value = contenuSite['serviceTech'] == true;
       versionContenu.value++;
     }, onError: (_) {});
     DatabaseReference? ici;
@@ -2066,7 +2088,10 @@ Future<void> compter() async {
 class BandeauTech extends StatelessWidget {
   const BandeauTech({super.key});
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => SiTech(
+      child: Builder(builder: contenuTech));
+
+  Widget contenuTech(BuildContext context) {
     if (!firebaseOk) return const SizedBox.shrink();
     return StreamBuilder(
       stream: base('techs').onValue,
@@ -2513,6 +2538,8 @@ class PanelAdmin extends StatelessWidget {
   const PanelAdmin({super.key});
   @override
   Widget build(BuildContext context) => Page('Panneau admin', [
+        const InterrupteurTech(),
+        const SizedBox(height: 12),
         grille(const [
           Tuile('Tickets', Icons.confirmation_number, page: Tickets()),
           Tuile('Questions à répondre', Icons.help_center,
@@ -2872,10 +2899,11 @@ class Statut extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Page('Statut de ma demande', [
         if (monUid() != null)
-          FilledButton.icon(
-              icon: const Icon(Icons.chat),
-              label: const Text('Parler avec un technicien'),
-              onPressed: () => aller(context, Clavardage(monUid()!))),
+          SiTech(
+              child: FilledButton.icon(
+                  icon: const Icon(Icons.chat),
+                  label: const Text('Parler avec un technicien'),
+                  onPressed: () => aller(context, Clavardage(monUid()!)))),
         StreamBuilder(
           stream: base('demandes/${monUid()}').onValue,
           builder: (context, snap) {
@@ -3812,7 +3840,11 @@ class MesFactures extends StatelessWidget {
   const MesFactures(this.uid, {super.key});
 
   @override
-  Widget build(BuildContext context) => Page('Mes factures', [
+  Widget build(BuildContext context) => SiTech(
+      sinon: const PasEncore(),
+      child: Builder(builder: contenuTech));
+
+  Widget contenuTech(BuildContext context) => Page('Mes factures', [
         StreamBuilder(
           stream: base('dossier/$uid/documents').onValue,
           builder: (context, snap) {
@@ -3886,7 +3918,10 @@ class MesFactures extends StatelessWidget {
 class AlerteFactures extends StatelessWidget {
   const AlerteFactures({super.key});
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => SiTech(
+      child: Builder(builder: contenuTech));
+
+  Widget contenuTech(BuildContext context) {
     if (!firebaseOk) return const SizedBox.shrink();
     return StreamBuilder(
       stream: FirebaseAuth.instance.authStateChanges(),
@@ -3992,13 +4027,14 @@ class _DemanderSolutionState extends State<DemanderSolution> {
             SelectableText(valeur(d, 'reponse')),
           if (statut == 'Technicien') ...[
             const SizedBox(height: 8),
-            FilledButton.icon(
-                icon: const Icon(Icons.support_agent),
-                label: const Text('Demander un technicien'),
-                onPressed: () => aller(
-                    context,
-                    Formulaire('Question générale',
-                        description: valeur(d, 'titre')))),
+            SiTech(
+                child: FilledButton.icon(
+                    icon: const Icon(Icons.support_agent),
+                    label: const Text('Demander un technicien'),
+                    onPressed: () => aller(
+                        context,
+                        Formulaire('Question générale',
+                            description: valeur(d, 'titre'))))),
           ],
         ],
       ),
@@ -4186,10 +4222,11 @@ class _RepondreQuestionState extends State<RepondreQuestion> {
             label: const Text('Simple : publier gratuitement pour tous'),
             onPressed: enCours ? null : () => repondre(true)),
         const SizedBox(height: 8),
-        OutlinedButton.icon(
+        SiTech(
+            child: OutlinedButton.icon(
             icon: const Icon(Icons.support_agent),
             label: const Text('Complexe : proposer un technicien'),
-            onPressed: enCours ? null : () => repondre(false)),
+            onPressed: enCours ? null : () => repondre(false))),
       ]);
 }
 
@@ -4226,7 +4263,11 @@ class _DevenirState extends State<Devenir> {
   }
 
   @override
-  Widget build(BuildContext context) => Page('Devenir technicien', [
+  Widget build(BuildContext context) => SiTech(
+      sinon: const PasEncore(),
+      child: Builder(builder: contenuTech));
+
+  Widget contenuTech(BuildContext context) => Page('Devenir technicien', [
         TextField(
           controller: texte,
           maxLines: 6,
@@ -4639,14 +4680,15 @@ class _RechercheState extends State<Recherche> {
               child: Text(
                   'Nous n’avons pas encore la réponse à ce problème dans le site.')),
         const SizedBox(height: 8),
-        FilledButton.icon(
+        SiTech(
+            child: FilledButton.icon(
           icon: const Icon(Icons.edit_note),
           label: Text(trouves.isEmpty
               ? 'Ouvrir une demande pour ce problème'
               : 'Ce n’est pas ça ? Ouvrir une demande'),
           onPressed: () => aller(context,
               Formulaire('Question générale', description: q.trim())),
-        ),
+        )),
       ],
     ]);
   }
@@ -4755,7 +4797,11 @@ class Contact extends StatelessWidget {
   final String service;
   const Contact(this.service, {super.key});
   @override
-  Widget build(BuildContext context) => Membres(
+  Widget build(BuildContext context) => SiTech(
+      sinon: const PasEncore(),
+      child: Builder(builder: contenuTech));
+
+  Widget contenuTech(BuildContext context) => Membres(
       () => Page('Demander de l’aide', [
         option(context, Icons.edit_note, 'Remplir une demande',
             Formulaire(service)),
@@ -5679,7 +5725,7 @@ class _BoutonChatState extends State<BoutonChat> {
           future: estEquipe(),
           builder: (context, e) {
             final equipe = e.data == true;
-            return StreamBuilder(
+            final bouton = StreamBuilder(
               key: ValueKey('$uid $equipe'),
               stream: uid == null
                   ? null
@@ -5698,6 +5744,7 @@ class _BoutonChatState extends State<BoutonChat> {
                 );
               },
             );
+            return equipe ? bouton : SiTech(child: bouton);
           },
         );
       },
@@ -8298,10 +8345,12 @@ class QuiSommesNous extends StatelessWidget {
             'Des solutions simples, étape par étape, et gratuites.'),
         bloc(Icons.school, 'Apprends et évolue',
             'Chaque problème réglé t’aide à mieux comprendre tes appareils.'),
-        bloc(Icons.engineering, 'Un technicien quand ça se complique',
-            'Si le problème est trop avancé, un technicien est là pour le corriger.'),
+        if (serviceTech.value)
+          bloc(Icons.engineering, 'Un technicien quand ça se complique',
+              'Si le problème est trop avancé, un technicien est là pour le corriger.'),
         const SizedBox(height: 8),
-        Text(
+        if (serviceTech.value)
+          Text(
             'Ici, tu paies pour faire régler un vrai problème, pas pour un simple conseil.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 18, color: styleActuel().accent)),
@@ -8316,11 +8365,12 @@ class QuiSommesNous extends StatelessWidget {
       builder: (context, _, __) => Page('Qui sommes-nous ?', [
         ...presentation(),
         const SizedBox(height: 12),
-        FilledButton(
+        SiTech(
+            child: FilledButton(
           onPressed: () =>
               aller(context, const Contact('Question générale')),
           child: const Text('Demander de l’aide'),
-        ),
+        )),
       ]));
 }
 
@@ -8622,7 +8672,10 @@ class _CarteCreditsState extends State<CarteCredits> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => SiTech(
+      child: Builder(builder: contenuTech));
+
+  Widget contenuTech(BuildContext context) {
     if (uid.isEmpty) return const SizedBox.shrink();
     final lien = '${Uri.base.origin}/?invite=$uid';
     return StreamBuilder(
@@ -9125,7 +9178,10 @@ class PastilleCredits extends StatelessWidget {
   const PastilleCredits({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => SiTech(
+      child: Builder(builder: contenuTech));
+
+  Widget contenuTech(BuildContext context) {
     if (!firebaseOk) return const SizedBox.shrink();
     return StreamBuilder(
       stream: FirebaseAuth.instance.authStateChanges(),
@@ -9377,6 +9433,66 @@ Future<void> reclamerCadeau() async {
 // ---------- Contenu modifiable par l’admin ----------
 Map contenuSite = {};
 final versionContenu = ValueNotifier<int>(0);
+
+// Interrupteur « Service de techniciens » (panneau admin). Éteint par défaut.
+final serviceTech = ValueNotifier<bool>(false);
+
+// Affiche « child » seulement quand le service de techniciens est allumé.
+class SiTech extends StatelessWidget {
+  final Widget child, sinon;
+  const SiTech(
+      {super.key, required this.child, this.sinon = const SizedBox.shrink()});
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+      valueListenable: serviceTech,
+      builder: (context, actif, _) => actif ? child : sinon);
+}
+
+// Page montrée à la place d’une page de technicien quand le service est éteint.
+class PasEncore extends StatelessWidget {
+  const PasEncore({super.key});
+  @override
+  Widget build(BuildContext context) => Page('Bientôt disponible', [
+        const Text(
+            'Le service de techniciens n’est pas encore offert. Les solutions, les outils et les conseils sont gratuits.',
+            textAlign: TextAlign.center),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+            icon: const Icon(Icons.help_center),
+            label: const Text('Demander une solution (gratuit)'),
+            onPressed: () => aller(context, const DemanderSolution())),
+        TextButton(
+            onPressed: () => aller(context, const Joindre()),
+            child: const Text('Nous joindre')),
+      ]);
+}
+
+class InterrupteurTech extends StatelessWidget {
+  const InterrupteurTech({super.key});
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+      valueListenable: serviceTech,
+      builder: (context, actif, _) => Card(
+            child: SwitchListTile(
+              secondary: const Icon(Icons.support_agent),
+              title: const Text('Service de techniciens'),
+              subtitle: Text(actif
+                  ? 'Allumé : les visiteurs peuvent demander un technicien.'
+                  : 'Éteint : les demandes, fiches, crédits et factures sont cachés aux visiteurs.'),
+              value: actif,
+              onChanged: (v) async {
+                try {
+                  await base('contenu/serviceTech').set(v);
+                } catch (_) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text('Le changement n’a pas été enregistré.')));
+                  }
+                }
+              },
+            ),
+          ));
+}
 
 const joindreDefaut = 'RépareToi, une production de RSL Informatique\n'
     'Informatique commerciale et résidentielle\n'
@@ -10371,7 +10487,11 @@ class _NosTechniciensState extends State<NosTechniciens> {
   late final flux = base('fichesTechs').onValue;
 
   @override
-  Widget build(BuildContext context) => Page('Nos techniciens', [
+  Widget build(BuildContext context) => SiTech(
+      sinon: const PasEncore(),
+      child: Builder(builder: contenuTech));
+
+  Widget contenuTech(BuildContext context) => Page('Nos techniciens', [
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final x in specialites)
             ChoiceChip(
@@ -10425,7 +10545,11 @@ class _FicheTechnicienState extends State<FicheTechnicien> {
   late final avis = base('temoignages').onValue;
 
   @override
-  Widget build(BuildContext context) => Page('Technicien', [
+  Widget build(BuildContext context) => SiTech(
+      sinon: const PasEncore(),
+      child: Builder(builder: contenuTech));
+
+  Widget contenuTech(BuildContext context) => Page('Technicien', [
         StreamBuilder(
           stream: flux,
           builder: (context, snap) {
@@ -10851,8 +10975,9 @@ class EnTeteWeb extends StatelessWidget implements PreferredSizeWidget {
                         lien(context, 'Protéger vos données', const Donnees()),
                         lien(context, 'Demander une solution',
                             const DemanderSolution()),
-                        lien(context, 'Nos techniciens',
-                            const NosTechniciens()),
+                        SiTech(
+                            child: lien(context, 'Nos techniciens',
+                                const NosTechniciens())),
                         lien(context, 'Comment ça marche ?',
                             const CommentCaMarche()),
                         lien(context, 'Nous joindre', const Joindre()),
@@ -10879,8 +11004,14 @@ class PiedWeb extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(titre, style: const TextStyle(fontWeight: FontWeight.bold)),
           for (final (nom, page) in liens)
-            TextButton(
-                onPressed: () => allerMenu(context, page), child: Text(nom)),
+            if (nom == 'Nos techniciens')
+              SiTech(
+                  child: TextButton(
+                      onPressed: () => allerMenu(context, page),
+                      child: Text(nom)))
+            else
+              TextButton(
+                  onPressed: () => allerMenu(context, page), child: Text(nom)),
         ]),
       );
 
@@ -10950,9 +11081,12 @@ class AccueilWeb extends StatelessWidget {
                           height: 1.15,
                           fontWeight: FontWeight.w800)),
                   const SizedBox(height: 12),
-                  const Text(
-                      'Des solutions simples, étape par étape. Et un technicien quand ça se complique.',
-                      style: TextStyle(fontSize: 18)),
+                  const SiTech(
+                      sinon: Text('Des solutions simples, étape par étape.',
+                          style: TextStyle(fontSize: 18)),
+                      child: Text(
+                          'Des solutions simples, étape par étape. Et un technicien quand ça se complique.',
+                          style: TextStyle(fontSize: 18))),
                   const SizedBox(height: 20),
                   const Recherche(),
                   const SizedBox(height: 12),
@@ -11102,7 +11236,17 @@ class CommentCaMarche extends StatelessWidget {
         ligne(Icons.build_circle, 'Vider la file d’attente'),
       ]),
       suite,
-      etape(4, 'Toujours pas réglé ?', 'Un technicien peut t’aider.', [
+      SiTech(
+          sinon: etape(4, 'Toujours pas réglé ?', 'Pose ta question, c’est gratuit.', [
+            fleche('Demande une solution'),
+            const Card(
+              child: ListTile(
+                leading: Icon(Icons.help_center),
+                title: Text('Demander une solution'),
+              ),
+            ),
+          ]),
+          child: etape(4, 'Toujours pas réglé ?', 'Un technicien peut t’aider.', [
         fleche('Demande de l’aide'),
         const Card(
           child: ListTile(
@@ -11111,7 +11255,7 @@ class CommentCaMarche extends StatelessWidget {
             subtitle: Text('Il faut un compte gratuit.'),
           ),
         ),
-      ]),
+      ])),
       const SizedBox(height: 16),
       FilledButton.icon(
         icon: const Icon(Icons.play_arrow),
