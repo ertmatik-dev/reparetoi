@@ -1,8 +1,14 @@
 ﻿Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 
+# Identité propre dans la barre des tâches (sinon Windows l'associe à PowerShell).
+try {
+    Add-Type -Namespace RT -Name Barre -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);'
+    [void][RT.Barre]::SetCurrentProcessExplicitAppUserModelID('RSL.RepareToi')
+} catch { }
+
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 6
+$build = 10
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -153,7 +159,9 @@ function ChercherMaj([switch]$Silencieux) {
     try { InstallerMaj $maj }
     catch { Message "La mise à jour n'a pas été faite. Ton programme n'a pas changé.`n$($_.Exception.Message)"; return }
     Message 'Mise à jour installée. RépareToi va redémarrer.'
-    Start-Process wscript.exe -ArgumentList "`"$(Join-Path $dossier 'Ouvrir RepareToi.vbs')`""
+    $exe = Join-Path $dossier 'RepareToi.exe'
+    if (Test-Path -LiteralPath $exe) { Start-Process $exe }
+    else { Start-Process wscript.exe -ArgumentList "`"$(Join-Path $dossier 'Ouvrir RepareToi.vbs')`"" }
     $f.Close()
 }
 
@@ -201,7 +209,9 @@ if (Test-Path -LiteralPath $fichierLogo) {
         $nomApp.TextAlign = 'MiddleCenter'
         $nomApp.Size = New-Object Drawing.Size(196, 36)
         $menu.Controls.Add($nomApp)
-        $f.Icon = [Drawing.Icon]::FromHandle($logo.GetHicon())
+        $fichierIcone = Join-Path $dossier 'RepareToi.ico'
+        if (Test-Path -LiteralPath $fichierIcone) { $f.Icon = New-Object Drawing.Icon($fichierIcone) }
+        else { $f.Icon = [Drawing.Icon]::FromHandle($logo.GetHicon()) }
     } catch { }
 }
 
@@ -890,7 +900,15 @@ $verifier.Size = New-Object Drawing.Size(196, 26)
 $verifier.Add_LinkClicked({ ChercherMaj })
 $menu.Controls.Add($verifier)
 
-$f.Add_Shown({ ChercherMaj -Silencieux })
+# Force l'affichage : un lancement discret peut sinon garder la fenêtre cachée.
+$f.Add_Shown({
+    try {
+        Add-Type -Namespace RT -Name Fenetre -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
+        [void][RT.Fenetre]::ShowWindow($f.Handle, 5)
+        [void][RT.Fenetre]::SetForegroundWindow($f.Handle)
+    } catch { }
+    ChercherMaj -Silencieux
+})
 
 foreach ($c in $menu.Controls) { if ($c -is [Windows.Forms.Button]) { $c.Height = 36 } }
 Page $pageBilan
