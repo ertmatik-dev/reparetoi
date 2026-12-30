@@ -89,6 +89,8 @@ final adresses = <String, Widget Function()>{
   '/commandite': () => const ProposerCommandite(),
   '/connexion': () => const Compte(),
   '/techniciens': () => const NosTechniciens(),
+  '/comment-ca-marche': () => const CommentCaMarche(),
+  '/bloquer-pubs': () => const BloquerPubs(),
 };
 
 // Retrouve la page d’une adresse, y compris la fiche d’un technicien.
@@ -572,6 +574,7 @@ const groupes = <String, List<Tuile>>{
     Tuile('Test de vitesse', Icons.network_check),
     Tuile('C’est quoi mon ordi ?', Icons.info),
     Tuile('Trouver ma cartouche', Icons.format_color_fill),
+    Tuile('Bloquer les pubs', Icons.block, page: BloquerPubs()),
     Tuile('Logiciels', Icons.download, page: Logiciels()),
   ],
   'Apprendre': [
@@ -6379,7 +6382,7 @@ class Donnees extends StatelessWidget {
 }
 
 // À CHAQUE MISE À JOUR : remplacer cette liste par les titres modifiés.
-const nouveautes = <String>{'Outils', 'Logiciels', 'Tickets', 'Facturation', 'Demander une solution', 'Nos techniciens', 'Ma fiche et mes compétences', 'Fiches des techniciens'};
+const nouveautes = <String>{'Outils', 'Logiciels', 'Tickets', 'Facturation', 'Demander une solution', 'Nos techniciens', 'Ma fiche et mes compétences', 'Fiches des techniciens', 'Comment ça marche ?', 'Bloquer les pubs'};
 
 class Nouveau extends StatelessWidget {
   const Nouveau({super.key});
@@ -9219,6 +9222,8 @@ class TuilesAccueil extends StatelessWidget {
               const Tuile('Outils', Icons.handyman),
               const Tuile('Apprendre', Icons.lightbulb),
               const Tuile('Protéger vos données', Icons.shield),
+              const Tuile('Comment ça marche ?', Icons.map,
+                  page: CommentCaMarche()),
               const Tuile('Demander une solution', Icons.help_center,
                   page: DemanderSolution()),
               if (firebaseOk)
@@ -10816,6 +10821,8 @@ class EnTeteWeb extends StatelessWidget implements PreferredSizeWidget {
                             const DemanderSolution()),
                         lien(context, 'Nos techniciens',
                             const NosTechniciens()),
+                        lien(context, 'Comment ça marche ?',
+                            const CommentCaMarche()),
                         lien(context, 'Nous joindre', const Joindre()),
                       ]),
                     ),
@@ -10863,6 +10870,7 @@ class PiedWeb extends StatelessWidget {
                     ('Nos techniciens', NosTechniciens()),
                   ]),
                   colonne(context, 'RépareToi', const [
+                    ('Comment ça marche ?', CommentCaMarche()),
                     ('Qui sommes-nous ?', QuiSommesNous()),
                     ('Nous joindre', Joindre()),
                     ('Devenir commanditaire', ProposerCommandite()),
@@ -10944,5 +10952,215 @@ class AccueilWeb extends StatelessWidget {
         const Temoignages(),
         const AppuyerRepareToi(),
         const Commanditaires(),
+      ]);
+}
+
+// ---------- Comment ça marche : un exemple avec des flèches ----------
+class CommentCaMarche extends StatelessWidget {
+  const CommentCaMarche({super.key});
+
+  // Grosse flèche rouge qui montre où appuyer.
+  Widget fleche(String texte) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Column(children: [
+          Text(texte,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  color: Colors.redAccent, fontWeight: FontWeight.w900)),
+          const Icon(Icons.arrow_downward, color: Colors.redAccent, size: 40),
+        ]),
+      );
+
+  Widget miniTuile(int rang, IconData icone, String titre, bool choisie) {
+    final (fond, encre) = styleActuel().tuiles[rang];
+    return Expanded(
+      child: Column(children: [
+        SizedBox(height: 62, child: choisie ? fleche('Ici') : null),
+        Container(
+          height: 80,
+          width: double.infinity,
+          margin: const EdgeInsets.symmetric(horizontal: 4),
+          decoration: BoxDecoration(
+              color: fond,
+              borderRadius: BorderRadius.circular(16),
+              border: choisie
+                  ? Border.all(color: Colors.redAccent, width: 3)
+                  : null),
+          child:
+              Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icone, color: encre, size: 28),
+            Text(titre,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                style: TextStyle(
+                    color: encre, fontSize: 11, fontWeight: FontWeight.w700)),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget ligne(IconData icone, String titre, {bool choisie = false}) =>
+      Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+            border: Border.all(
+                color: choisie ? Colors.redAccent : Colors.grey,
+                width: choisie ? 3 : 1),
+            borderRadius: BorderRadius.circular(12)),
+        child: Row(children: [
+          Icon(icone, size: 20),
+          const SizedBox(width: 8),
+          Expanded(child: Text(titre)),
+          const Icon(Icons.expand_more),
+        ]),
+      );
+
+  Widget etape(int n, String titre, String explication, List<Widget> image) =>
+      Card(
+        margin: const EdgeInsets.only(bottom: 4),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              CircleAvatar(radius: 16, child: Text('$n')),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: Text(titre,
+                      style: const TextStyle(
+                          fontSize: 18, fontWeight: FontWeight.bold))),
+            ]),
+            const SizedBox(height: 6),
+            Text(explication),
+            const SizedBox(height: 8),
+            ...image,
+          ]),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    const suite = Icon(Icons.keyboard_double_arrow_down, size: 36);
+    return Page('Comment ça marche ?', [
+      const Text('Exemple : « Mon imprimante n’imprime plus. »',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 12),
+      etape(1, 'À l’accueil', 'Choisis « J’ai un problème ».', [
+        Row(children: [
+          miniTuile(0, Icons.build, 'J’ai un problème', true),
+          miniTuile(1, Icons.handyman, 'Outils', false),
+          miniTuile(2, Icons.lightbulb, 'Apprendre', false),
+        ]),
+      ]),
+      suite,
+      etape(2, 'Choisis ce qui ne va pas', 'Ici, c’est l’imprimante.', [
+        Row(children: [
+          miniTuile(0, Icons.wifi, 'Internet', false),
+          miniTuile(1, Icons.print, 'Imprimante', true),
+          miniTuile(2, Icons.speed, 'Ordinateur lent', false),
+        ]),
+      ]),
+      suite,
+      etape(3, 'Ouvre une solution',
+          'Touche un titre pour voir quoi faire, puis essaie.', [
+        fleche('Touche le titre'),
+        ligne(Icons.build_circle, 'Vérifier l’imprimante', choisie: true),
+        ligne(Icons.build_circle, 'Vider la file d’attente'),
+      ]),
+      suite,
+      etape(4, 'Toujours pas réglé ?', 'Un technicien peut t’aider.', [
+        fleche('Demande de l’aide'),
+        const Card(
+          child: ListTile(
+            leading: Icon(Icons.support_agent),
+            title: Text('Demander de l’aide'),
+            subtitle: Text('Il faut un compte gratuit.'),
+          ),
+        ),
+      ]),
+      const SizedBox(height: 16),
+      FilledButton.icon(
+        icon: const Icon(Icons.play_arrow),
+        label: const Text('Essayer maintenant'),
+        onPressed: () => aller(context, const Groupe('J’ai un problème')),
+      ),
+    ]);
+  }
+}
+
+// ---------- Bloquer les pubs : installer uBlock Origin (version officielle) ----------
+class BloquerPubs extends StatelessWidget {
+  const BloquerPubs({super.key});
+  static const firefox =
+      'https://addons.mozilla.org/firefox/addon/ublock-origin/';
+  static const chrome =
+      'https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh';
+
+  Widget etape(int n, String texte, IconData icone, String bouton) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            CircleAvatar(radius: 14, child: Text('$n')),
+            const SizedBox(width: 10),
+            Expanded(child: Text(texte)),
+          ]),
+          const Icon(Icons.arrow_downward, color: Colors.redAccent, size: 34),
+          Container(
+            padding: const EdgeInsets.all(10),
+            margin: const EdgeInsets.only(bottom: 14),
+            decoration: BoxDecoration(
+                border: Border.all(color: Colors.redAccent, width: 3),
+                borderRadius: BorderRadius.circular(12)),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(icone),
+              const SizedBox(width: 8),
+              Flexible(
+                  child: Text(bouton,
+                      style: const TextStyle(fontWeight: FontWeight.bold))),
+            ]),
+          ),
+        ],
+      );
+
+  Widget carte(BuildContext context, String titre, String nom, String lien,
+          String ajouter) =>
+      Card(
+        child: ExpansionTile(
+          title: Text(titre),
+          subtitle: Text(nom),
+          childrenPadding: const EdgeInsets.all(16),
+          children: [
+            etape(1, 'Ouvre la page officielle.', Icons.open_in_new,
+                'Bouton « Ouvrir la page officielle » ci-dessous'),
+            etape(2, 'Sur cette page, appuie sur le bouton d’ajout.',
+                Icons.add_circle, ajouter),
+            etape(3, 'Ton navigateur demande si tu es d’accord.',
+                Icons.check_circle, 'Ajouter'),
+            FilledButton.icon(
+              icon: const Icon(Icons.open_in_new),
+              label: const Text('Ouvrir la page officielle'),
+              onPressed: () => ouvrirLien(context, lien),
+            ),
+          ],
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Page('Bloquer les pubs', [
+        const Text(
+            'uBlock Origin est un bloqueur de publicités gratuit. Choisis ton navigateur, sur ton ordinateur.'),
+        const SizedBox(height: 12),
+        carte(context, 'J’utilise Firefox', 'uBlock Origin', firefox,
+            'Ajouter à Firefox'),
+        carte(context, 'J’utilise Chrome', 'uBlock Origin Lite (version allégée)',
+            chrome, 'Ajouter à Chrome'),
+        const SizedBox(height: 12),
+        const Text(
+            'Attention : installe seulement avec les boutons ci-dessus et vérifie que l’auteur est Raymond Hill. Un faux bloqueur peut t’espionner ou ajouter des publicités.'),
+        const SizedBox(height: 8),
+        const Text(
+            'Un site ne s’affiche plus bien ? Clique sur l’icône du bloqueur et désactive-le pour ce site.'),
       ]);
 }
