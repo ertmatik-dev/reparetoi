@@ -535,6 +535,8 @@ class Accueil extends StatelessWidget {
         const Recherche(),
         const SizedBox(height: 12),
         const TuilesAccueil(),
+        const SizedBox(height: 12),
+        const CompteurPublic(),
         const CompteurRegles(),
         const Temoignages(),
         const AppuyerRepareToi(),
@@ -2022,6 +2024,7 @@ const texteConfidentialite = Text('POLITIQUE DE CONFIDENTIALITÉ\n\n'
             'Pourquoi : pour répondre à ta demande et planifier le service.\n\n'
             'Fiche de technicien : son prénom, sa photo, sa région, ses spécialités et sa présentation sont publics après approbation par l’admin. Son téléphone et son courriel ne sont pas affichés.\n\n'
             'Tests de vitesse : si tu es connecté, la date, les résultats, le type d’appareil et ton fournisseur internet sont ajoutés à ton compte et visibles par les techniciens. Ton adresse IP n’est pas enregistrée.\n\n'
+            'Compteur de visites : ton navigateur retient la date de ta dernière visite pour compter les nouveaux visiteurs et les retours. Seuls des totaux sont enregistrés par ce compteur, sans adresse IP.\\n\\n'
             'Fournisseurs : Netlify héberge le site et reçoit le formulaire. Cloudflare et ipwho.is servent au test de vitesse et reçoivent alors ton adresse IP. Google Firebase gère les comptes (nom, courriel, rôle), les demandes, les candidatures et les messages du clavardage, les avis, les propositions de contenu, les appareils et les specs d’ordinateur envoyées par l’outil, rendez-vous, rapports et factures, et compte les visites et les personnes en ligne avec un identifiant anonyme. Ces renseignements peuvent être traités hors du Québec.\n\n'
             'Conservation : $conservation.\n\n'
             'Ton historique « Mes demandes » reste dans ce navigateur et tu peux l’effacer.\n\n'
@@ -2080,8 +2083,49 @@ Future<void> compter() async {
       if (u != null && !u.isAnonymous) await noterConnexion(u.uid);
     });
     await base('visites').set(ServerValue.increment(1));
+    await compterFrequentation();
   } catch (e) {
     debugPrint('Statistiques : $e');
+  }
+}
+
+// Nouveaux visiteurs et retours. Aucune adresse IP n’est gardée : le
+// navigateur retient seulement la date de sa dernière visite.
+Future<void> compterFrequentation() async {
+  final p = await SharedPreferences.getInstance();
+  final jour = DateTime.now().toIso8601String().substring(0, 10);
+  final dernier = p.getString('derniereVisite');
+  if (dernier == jour) return; // une seule fois par jour
+  await base('frequentation/${dernier == null ? 'nouveaux' : 'retours'}')
+      .set(ServerValue.increment(1));
+  await p.setString('derniereVisite', jour);
+}
+
+// Le compteur affiché en tout temps, à tout le monde.
+class CompteurPublic extends StatelessWidget {
+  const CompteurPublic({super.key});
+  @override
+  Widget build(BuildContext context) {
+    if (!firebaseOk) return const SizedBox.shrink();
+    return StreamBuilder(
+      stream: base('frequentation').onValue,
+      builder: (context, snap) {
+        final d = snap.data?.snapshot;
+        if (d == null) return const SizedBox.shrink();
+        final nouveaux = d.child('nouveaux').value ?? 0;
+        final retours = d.child('retours').value ?? 0;
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(
+                '👋 Nouveaux visiteurs : $nouveaux\n🔁 Retours : $retours',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    fontSize: 16, fontWeight: FontWeight.w700)),
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -11183,6 +11227,8 @@ class AccueilWeb extends StatelessWidget {
         ]),
         const SizedBox(height: 32),
         const TuilesAccueil(),
+        const SizedBox(height: 16),
+        const CompteurPublic(),
         const SizedBox(height: 24),
         SelonMembre((membre) =>
             membre ? const EtatReseaux() : const SizedBox.shrink()),
