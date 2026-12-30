@@ -18,7 +18,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 23
+$build = 24
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -145,6 +145,7 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
 # ---------- Nouveautés ----------
 # Une ligne par version, la plus récente en haut. À compléter à chaque mise à jour.
 $nouveautes = @(
+    @(24, 'Solutions : bouton Retour en haut et en bas, et chaque page s''ouvre au début.'),
     @(23, 'Nouvelle apparence, rapport de santé à imprimer ou en PDF, et journal des erreurs.'),
     @(22, 'Nouveau menu Solutions : fiches du site, solutions publiées et alerte pour les nouvelles.'),
     @(21, 'RépareToi peut rester près de l''horloge et t''avertir des mises à jour et des nouvelles.'),
@@ -365,6 +366,7 @@ function Bouton($t, $action, $parent = $zone, $largeur = 420) {
 
 function Page($action) {
     $zone.SuspendLayout()
+    $zone.AutoScrollPosition = New-Object Drawing.Point(0, 0)   # toujours commencer en haut
     $zone.Controls.Clear()
     $f.Cursor = 'WaitCursor'
     MarquerMenu $action
@@ -375,6 +377,7 @@ function Page($action) {
     }
     $f.Cursor = 'Default'
     $zone.ResumeLayout()
+    $zone.AutoScrollPosition = New-Object Drawing.Point(0, 0)
 }
 
 # Garde en bleu le bouton de la section affichée.
@@ -1608,6 +1611,7 @@ $pageCategorie = {
             $zone.Controls.Add($l)
         }
     }
+    Bouton 'Retour aux solutions' { Page $pageSolutions }
 }
 
 $pageSolutions = {
