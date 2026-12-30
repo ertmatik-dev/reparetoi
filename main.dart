@@ -8066,6 +8066,41 @@ Widget cadreLogiciel(DataSnapshot d) => Container(
         color: Colors.white, borderRadius: BorderRadius.circular(10)),
     child: imageLogiciel(d));
 
+// Logiciels toujours proposés (liens vers les pages officielles).
+// Ceux ajoutés dans « Gérer les logiciels » s’affichent à la suite.
+const logicielsDeBase = [
+  (
+    'AdwCleaner',
+    Icons.cleaning_services,
+    'Enlève les publicités envahissantes et les programmes indésirables. Pour Windows.',
+    'https://www.malwarebytes.com/adwcleaner'
+  ),
+  (
+    'CrystalDiskInfo',
+    Icons.storage,
+    'Vérifie si ton disque dur ou ton SSD est en bonne santé. Pour Windows.',
+    'https://crystalmark.info/en/software/crystaldiskinfo/'
+  ),
+  (
+    'Bitwarden',
+    Icons.password,
+    'Garde tes mots de passe en sécurité. La version de base est gratuite.',
+    'https://bitwarden.com/download/'
+  ),
+  (
+    '7-Zip',
+    Icons.folder_zip,
+    'Ouvre les fichiers ZIP, RAR et autres. Pour Windows.',
+    'https://7-zip.org'
+  ),
+  (
+    'VLC',
+    Icons.play_circle,
+    'Lit la plupart des vidéos et de la musique. Pour Windows et d’autres appareils.',
+    'https://videolan.org/vlc/'
+  ),
+];
+
 class Logiciels extends StatelessWidget {
   const Logiciels({super.key});
   @override
@@ -8075,12 +8110,35 @@ class Logiciels extends StatelessWidget {
             'Vérifie toujours ce que tu installes.',
             textAlign: TextAlign.center),
         const SizedBox(height: 12),
-        if (!firebaseOk)
-          const Text('La liste n’est pas disponible pour le moment.')
-        else
+        for (final (nom, icone, description, lien) in logicielsDeBase)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      Icon(icone, size: 40),
+                      const SizedBox(width: 12),
+                      Expanded(
+                          child: Text(nom,
+                              style: const TextStyle(
+                                  fontSize: 18, fontWeight: FontWeight.bold))),
+                    ]),
+                    const SizedBox(height: 8),
+                    Text(description),
+                    const SizedBox(height: 8),
+                    FilledButton.icon(
+                        icon: const Icon(Icons.open_in_new),
+                        label: const Text('Ouvrir la page officielle'),
+                        onPressed: () => ouvrirLien(context, lien)),
+                  ]),
+            ),
+          ),
+        if (firebaseOk)
           elements(
               'logiciels',
-              'Aucun logiciel pour le moment.',
+              '',
               (d) => Card(
                     child: Padding(
                       padding: const EdgeInsets.all(12),
