@@ -10295,9 +10295,26 @@ const detailsFiche = [
 List<String> specialitesDe(DataSnapshot d) =>
     valeur(d, 'specialites').split(', ').where((x) => x.isNotEmpty).toList();
 
+// Icône affichée à la place de la photo, selon la spécialité.
+const iconesSpecialite = <String, IconData>{
+  'Réseau et Wi-Fi': Icons.wifi,
+  'Virus et sécurité': Icons.security,
+  'Imprimante': Icons.print,
+  'Ordinateur lent': Icons.speed,
+  'Installation': Icons.settings_input_component,
+  'Cellulaire et tablette': Icons.smartphone,
+  'Formation': Icons.school,
+};
+
+// La première spécialité cochée donne l’icône.
+IconData iconeDe(Iterable<String> choisies) => choisies.isEmpty
+    ? Icons.engineering
+    : iconesSpecialite[choisies.first] ?? Icons.engineering;
+
 Widget photoTech(DataSnapshot d, double taille) {
   Widget vide() => CircleAvatar(
-      radius: taille / 2, child: Icon(Icons.engineering, size: taille / 2));
+      radius: taille / 2,
+      child: Icon(iconeDe(specialitesDe(d)), size: taille / 2));
   final photo = valeur(d, 'photo');
   if (photo.isEmpty) return vide();
   try {
@@ -10320,13 +10337,19 @@ Widget apercuFiche(DataSnapshot d) => Column(children: [
       Text(valeur(d, 'prenom'),
           textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-      Text(valeur(d, 'region'), textAlign: TextAlign.center),
+      if (valeur(d, 'region').isNotEmpty)
+        Text(valeur(d, 'region'), textAlign: TextAlign.center),
       const SizedBox(height: 8),
       Wrap(
           alignment: WrapAlignment.center,
           spacing: 8,
           runSpacing: 8,
-          children: [for (final x in specialitesDe(d)) Chip(label: Text(x))]),
+          children: [
+            for (final x in specialitesDe(d))
+              Chip(
+                  avatar: Icon(iconesSpecialite[x] ?? Icons.engineering),
+                  label: Text(x))
+          ]),
       const SizedBox(height: 8),
       Text(valeur(d, 'presentation'), textAlign: TextAlign.center),
       for (final (cle, titre) in detailsFiche)
@@ -10375,8 +10398,10 @@ class _NosTechniciensState extends State<NosTechniciens> {
                   child: ListTile(
                     leading: photoTech(d, 48),
                     title: Text(valeur(d, 'prenom')),
-                    subtitle: Text(
-                        '${valeur(d, 'region')}\n${valeur(d, 'specialites')}'),
+                    subtitle: Text([
+                      valeur(d, 'region'),
+                      valeur(d, 'specialites'),
+                    ].where((x) => x.isNotEmpty).join('\n')),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () =>
                         aller(context, FicheTechnicien(d.key!)),
@@ -10533,12 +10558,8 @@ class _MaFicheState extends State<MaFiche> {
   }
 
   Future<void> envoyer() async {
-    if (prenom.text.trim().isEmpty ||
-        region.text.trim().isEmpty ||
-        presentation.text.trim().isEmpty ||
-        choix.isEmpty) {
-      setState(() => message =
-          'Remplis le prénom, la région, la présentation et choisis au moins une spécialité.');
+    if (prenom.text.trim().isEmpty) {
+      setState(() => message = 'Écris ton prénom.');
       return;
     }
     setState(() => enCours = true);
@@ -10547,7 +10568,7 @@ class _MaFicheState extends State<MaFiche> {
         'prenom': prenom.text.trim(),
         'region': region.text.trim(),
         'presentation': presentation.text.trim(),
-        'specialites': specialites.where(choix.contains).join(', '),
+        'specialites': choix.join(', '),
         for (final e in details.entries) e.key: e.value.text.trim(),
         'photo': photo,
         'date': ServerValue.timestamp,
@@ -10602,19 +10623,30 @@ class _MaFicheState extends State<MaFiche> {
               icon: const Icon(Icons.photo_camera),
               label: Text(photo.isEmpty ? 'Ajouter ma photo' : 'Changer ma photo'),
               onPressed: choisirPhoto),
+          Center(
+              child: photo.isNotEmpty
+                  ? ClipOval(
+                      child: Image.memory(base64Decode(photo),
+                          width: 120, height: 120, fit: BoxFit.cover))
+                  : CircleAvatar(
+                      radius: 60, child: Icon(iconeDe(choix), size: 60))),
           if (photo.isNotEmpty)
-            Center(
-                child: ClipOval(
-                    child: Image.memory(base64Decode(photo),
-                        width: 120, height: 120, fit: BoxFit.cover))),
+            TextButton(
+                onPressed: () => setState(() => photo = ''),
+                child: const Text('Enlever la photo (afficher une icône)')),
+          const Text(
+              'Seul le prénom est obligatoire. Sans photo, l’icône de la première spécialité cochée est affichée.',
+              textAlign: TextAlign.center),
           const SizedBox(height: 12),
-          champ(prenom, 'Prénom', 40),
+          champ(prenom, 'Prénom (obligatoire)', 40),
           champ(region, 'Région desservie', 80),
           champ(presentation, 'Présentation (aucun téléphone ni courriel)', 800, 4),
           const Text('Mes spécialités'),
           Wrap(spacing: 8, runSpacing: 8, children: [
             for (final x in specialites)
               FilterChip(
+                  avatar: Icon(iconesSpecialite[x]),
+                  showCheckmark: true,
                   label: Text(x),
                   selected: choix.contains(x),
                   onSelected: (oui) => setState(
