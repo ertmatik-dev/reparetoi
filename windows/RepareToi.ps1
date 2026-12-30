@@ -18,7 +18,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 21
+$build = 22
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -130,6 +130,7 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
 # ---------- Nouveautés ----------
 # Une ligne par version, la plus récente en haut. À compléter à chaque mise à jour.
 $nouveautes = @(
+    @(22, 'Nouveau menu Solutions : fiches du site, solutions publiées et alerte pour les nouvelles.'),
     @(21, 'RépareToi peut rester près de l''horloge et t''avertir des mises à jour et des nouvelles.'),
     @(20, 'Mon compte : option « Rester connecté » après la fermeture du logiciel.'),
     @(19, 'Correction : fermeture et réouverture après une mise à jour.'),
@@ -1210,6 +1211,283 @@ $pageProfil = {
     Section 'Mes documents' $documents 'Aucun document.' { param($x) Joindre2 $x.type, $x.titre, $x.montant, $x.statut }
 }
 
+# ---------- Solutions ----------
+# Fiches fournies avec le programme. Une catégorie modifiée sur le site remplace sa copie d'ici.
+$fichesBase = @'
+{
+ "Internet / Wi-Fi": [
+  {
+   "titre": "Plus d’Internet : pilote réseau",
+   "texte": "1. Branche le cellulaire à l’ordinateur avec un câble USB.\n2. Sur Android, active le partage de connexion USB. Sous Windows, l’ordinateur peut alors avoir Internet même sans son pilote Wi-Fi.\n3. Lance Windows Update et regarde les mises à jour facultatives de pilotes.\nAttention aux données mobiles utilisées.",
+   "lien": ""
+  },
+  {
+   "titre": "Télécharger le pilote : Dell",
+   "texte": "1. Sur le cellulaire, cherche le modèle exact de l’ordinateur et télécharge le pilote réseau pour ta version de Windows.\n2. Branche le téléphone, choisis Transfert de fichiers.\n3. Copie le fichier du dossier Téléchargements vers l’ordinateur, puis lance-le.",
+   "lien": "https://www.dell.com/support"
+  },
+  {
+   "titre": "Télécharger le pilote : HP",
+   "texte": "Trouve le modèle exact, télécharge le pilote réseau, puis copie-le par USB (Transfert de fichiers).",
+   "lien": "https://support.hp.com"
+  },
+  {
+   "titre": "Télécharger le pilote : Lenovo",
+   "texte": "Trouve le modèle exact, télécharge le pilote réseau, puis copie-le par USB (Transfert de fichiers).",
+   "lien": "https://pcsupport.lenovo.com"
+  },
+  {
+   "titre": "Redémarrer l’équipement",
+   "texte": "Débranche le modem et le routeur 30 secondes. Rebranche le modem, puis le routeur, et attends 3 minutes.",
+   "lien": ""
+  },
+  {
+   "titre": "Comparer avec un autre appareil",
+   "texte": "Si aucun appareil ne se connecte, vérifie auprès de ton fournisseur s’il y a une panne.",
+   "lien": ""
+  }
+ ],
+ "Imprimante": [
+  {
+   "titre": "Vérifier l’imprimante",
+   "texte": "Regarde le papier, l’encre et les messages à l’écran, puis redémarre-la.",
+   "lien": ""
+  },
+  {
+   "titre": "Vider la file d’attente",
+   "texte": "Annule les documents bloqués et vérifie que la bonne imprimante est choisie.",
+   "lien": ""
+  }
+ ],
+ "Ordinateur lent": [
+  {
+   "titre": "Vérifier le disque : HDD ou SSD ?",
+   "texte": "1. Ouvre le Gestionnaire des tâches (Ctrl + Maj + Échap).\n2. Va dans Performance, puis clique sur Disque.\n3. Regarde le type : HDD (disque mécanique) ou SSD.\nSi c’est un HDD, on recommande de le remplacer par un SSD. Sauvegarde tes fichiers avant. Bruits de clic ou erreurs : sauvegarde l’essentiel tout de suite et appelle un technicien.",
+   "lien": ""
+  },
+  {
+   "titre": "Redémarrer et faire de la place",
+   "texte": "Redémarre, ferme les programmes inutiles et garde 10 à 15 % du disque libre.",
+   "lien": ""
+  },
+  {
+   "titre": "Mettre à jour",
+   "texte": "Installe les mises à jour du système, puis redémarre.",
+   "lien": ""
+  }
+ ],
+ "Virus / piratage": [
+  {
+   "titre": "Première analyse avec AdwCleaner (Windows)",
+   "texte": "Gratuit, de Malwarebytes. Télécharge-le seulement du site officiel, lance l’analyse et vérifie les résultats avant de nettoyer. Il vise les publiciels et programmes indésirables, pas tous les virus.",
+   "lien": "https://www.malwarebytes.com/adwcleaner/"
+  },
+  {
+   "titre": "Analyse complète avec Sécurité Windows",
+   "texte": "Ouvre Sécurité Windows, Protection contre les virus, Options d’analyse, puis lance une analyse complète.",
+   "lien": ""
+  },
+  {
+   "titre": "Argent ou mots de passe à risque ?",
+   "texte": "Déconnecte l’appareil d’Internet. Depuis un autre appareil, change tes mots de passe et avise ta banque. Demande un technicien.",
+   "lien": ""
+  }
+ ],
+ "Installation": [
+  {
+   "titre": "Imprimante réseau avec câble (filaire)",
+   "texte": "1. Installe l’encre et le papier, puis allume l’imprimante.\n2. Branche un câble réseau entre l’imprimante et ton routeur.\n3. Imprime la page de configuration réseau depuis le menu de l’imprimante et note son adresse IP.\n4. Sur l’ordinateur, branché au même réseau : Paramètres, Bluetooth et appareils, Imprimantes et scanners, Ajouter un appareil.\n5. Si elle n’apparaît pas, choisis Ajouter manuellement, l’ajout par adresse IP, puis entre l’adresse notée.\n6. Imprime une page de test.",
+   "lien": ""
+  },
+  {
+   "titre": "Imprimante réseau en Wi-Fi",
+   "texte": "1. Allume l’imprimante et ouvre son menu Réseau ou Sans fil.\n2. Choisis l’assistant Wi-Fi, ton réseau, puis entre le mot de passe sur l’imprimante.\n3. Sans écran, suis l’application ou le guide du fabricant.\n4. Sur l’ordinateur, connecté au même réseau : Paramètres, Bluetooth et appareils, Imprimantes et scanners, Ajouter un appareil.\n5. Imprime une page de test.\nLe réseau invité empêche souvent l’ordinateur de voir l’imprimante.",
+   "lien": ""
+  },
+  {
+   "titre": "Vérifier les pilotes : pourquoi c’est important",
+   "texte": "Un pilote permet à Windows de communiquer avec un appareil (Wi-Fi, son, écran, imprimante).\n\nPourquoi c’est important : sans le bon pilote, un appareil peut ne pas fonctionner, perdre des fonctions (comme la numérisation), causer des plantages ou laisser une faille de sécurité.\n\nVérifier :\n1. Clic droit sur Démarrer, puis Gestionnaire de périphériques.\n2. Cherche un triangle jaune ou un « Périphérique inconnu ».\n3. Aucun signe ne garantit pas que les pilotes sont à jour : ouvre aussi Windows Update et les mises à jour facultatives.\n4. S’il manque un pilote, prends-le sur le site du fabricant de l’ordinateur ou de l’appareil.\n\nÉvite les programmes qui promettent de mettre à jour tous les pilotes.",
+   "lien": ""
+  },
+  {
+   "titre": "Se préparer",
+   "texte": "Rassemble les câbles, les mots de passe et le guide du fabricant.",
+   "lien": ""
+  }
+ ],
+ "Formation": [
+  {
+   "titre": "Préciser ton besoin",
+   "texte": "Note le logiciel ou l’appareil et ce que tu veux être capable de faire.",
+   "lien": ""
+  }
+ ],
+ "Trucs et astuces": [
+  {
+   "titre": "Créer un bon mot de passe",
+   "texte": "• Utilise une phrase de passe : au moins 4 mots sans lien entre eux, 15 caractères ou plus.\n• Un mot de passe différent pour chaque compte.\n• Évite les noms, les dates de naissance et les suites comme 1234.\n• Garde-les dans un gestionnaire (ex. Bitwarden, 1Password).\n• Active la vérification en deux étapes, surtout pour le courriel et la banque.",
+   "lien": ""
+  },
+  {
+   "titre": "Antivirus gratuit",
+   "texte": "• Microsoft Defender : inclus dans Windows, suffisant pour la plupart des gens prudents.\n• Avast ou AVG gratuit : bons résultats en laboratoire en 2026, mais avec des offres payantes affichées.\nInstalle un seul antivirus en temps réel.",
+   "lien": ""
+  },
+  {
+   "titre": "Antivirus payant",
+   "texte": "• Bitdefender Total Security ou Norton 360.\n• Utile pour protéger plusieurs appareils ou avoir des extras (contrôle parental, VPN, sauvegarde).\n• Vérifie le prix au renouvellement, souvent plus élevé que la première année.",
+   "lien": ""
+  },
+  {
+   "titre": "Choisir son forfait Internet",
+   "texte": "Vitesse de départ suggérée :\n• 1 ou 2 personnes, usage léger : environ 50 Mb/s.\n• Famille, vidéo et télétravail : 100 à 300 Mb/s.\n• Gros téléchargements, nombreux appareils : 500 Mb/s ou plus.\nCompare aussi la vitesse d’envoi, la limite de données, les frais d’équipement, la durée du contrat et le prix après la promotion.",
+   "lien": ""
+  },
+  {
+   "titre": "Sauvegarder ses fichiers",
+   "texte": "Règle 3-2-1 : 3 copies, sur 2 supports différents, dont 1 hors de la maison (ex. nuage).",
+   "lien": ""
+  },
+  {
+   "titre": "Reconnaître une arnaque",
+   "texte": "Méfie-toi de l’urgence, des liens inattendus et des faux « techniciens » qui appellent. Ne donne jamais un code de vérification.",
+   "lien": ""
+  }
+ ],
+ "Top 10 Windows": [
+  {
+   "titre": "1. Pourquoi mon ordinateur est-il lent ?",
+   "texte": "Redémarre. Ouvre le Gestionnaire des tâches (Ctrl + Maj + Échap) pour voir ce qui consomme. Dans Performance, Disque, vérifie le type : un HDD devrait être remplacé par un SSD. Désactive les applications inutiles au démarrage.",
+   "lien": ""
+  },
+  {
+   "titre": "2. Pourquoi la mise à jour Windows échoue-t-elle ?",
+   "texte": "Libère de l’espace, redémarre et réessaie. Lance ensuite l’utilitaire de résolution des problèmes de Windows Update.",
+   "lien": ""
+  },
+  {
+   "titre": "3. Que faire avec un écran bleu ?",
+   "texte": "Note le code d’arrêt. Débranche les appareils récemment ajoutés et installe les mises à jour. Si ça revient, sauvegarde tes fichiers et appelle un technicien.",
+   "lien": ""
+  },
+  {
+   "titre": "4. Pourquoi Windows ne démarre-t-il pas ?",
+   "texte": "Débranche les clés USB. Essaie la réparation du démarrage dans l’environnement de récupération. Une clé de récupération BitLocker peut être demandée. Ne réinitialise pas sans sauvegarde.",
+   "lien": ""
+  },
+  {
+   "titre": "5. Pourquoi le Wi-Fi ne fonctionne-t-il pas ?",
+   "texte": "Désactive le mode avion, redémarre le modem et l’ordinateur, puis oublie le réseau et reconnecte-toi.",
+   "lien": ""
+  },
+  {
+   "titre": "6. Pourquoi n’ai-je plus de son ?",
+   "texte": "Vérifie le volume et la sortie audio dans Paramètres, Système, Son. Redémarre et mets à jour le pilote audio.",
+   "lien": ""
+  },
+  {
+   "titre": "7. Pourquoi mon imprimante n’imprime-t-elle pas ?",
+   "texte": "Vérifie le câble ou le Wi-Fi, vide la file d’attente et redémarre l’imprimante et l’ordinateur.",
+   "lien": ""
+  },
+  {
+   "titre": "8. Comment libérer de l’espace ?",
+   "texte": "Paramètres, Système, Stockage. Vérifie les fichiers temporaires avant de les supprimer et désinstalle les programmes inutiles.",
+   "lien": ""
+  },
+  {
+   "titre": "9. Comment réparer des fichiers Windows endommagés ?",
+   "texte": "Ouvre Terminal en administrateur. Lance DISM /Online /Cleanup-Image /RestoreHealth, puis sfc /scannow. Redémarre.",
+   "lien": ""
+  },
+  {
+   "titre": "10. J’ai Windows 10 : que faire ?",
+   "texte": "La prise en charge habituelle est terminée depuis le 14 octobre 2025. Passe à Windows 11 si ton PC est compatible. Sinon, inscris-le aux mises à jour de sécurité prolongées (ESU), offertes jusqu’au 12 octobre 2027 aux appareils admissibles.",
+   "lien": ""
+  }
+ ]
+}
+'@ | ConvertFrom-Json
+$fichierVues = Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RepareToi') 'solutions-vues.txt'
+$script:signalees = @{}
+$script:fichesSite = $null
+$script:categorie = ''
+
+# Les solutions publiées sur le site, la plus récente en premier. $null sans Internet.
+function SolutionsPubliees {
+    try { $o = Invoke-RestMethod -Uri "$base/solutionsPubliques.json" -TimeoutSec 8 } catch { return $null }
+    $liste = @()
+    if ($o) { $liste = @($o.PSObject.Properties | ForEach-Object { [pscustomobject]@{ cle = $_.Name; titre = "$($_.Value.titre)"; solution = "$($_.Value.solution)"; date = "$($_.Value.date)" } } | Sort-Object date, cle -Descending) }
+    , $liste
+}
+function VuesConnues { if (Test-Path -LiteralPath $fichierVues) { @(Get-Content -LiteralPath $fichierVues) } else { $null } }
+function NoterVues($cles) {
+    try {
+        [void](New-Item -ItemType Directory -Path (Split-Path $fichierVues) -Force)
+        Set-Content -LiteralPath $fichierVues -Value (@('-') + @($cles))   # « - » : le fichier n'est jamais vide
+    } catch { }
+}
+
+# Combien de solutions pas encore vues ni annoncées. La toute première fois, rien n'est « nouveau ».
+function SolutionsInedites {
+    $liste = SolutionsPubliees
+    if ($null -eq $liste) { return 0 }
+    $vues = VuesConnues
+    if ($null -eq $vues) { NoterVues @($liste | ForEach-Object { $_.cle }); return 0 }
+    $n = @($liste | Where-Object { $vues -notcontains $_.cle -and -not $script:signalees[$_.cle] })
+    foreach ($x in $n) { $script:signalees[$x.cle] = $true }
+    $n.Count
+}
+
+function FichesDe($categorie) {
+    $cle = $categorie -replace '[.#$\[\]/]', '_'
+    $modifiee = if ($script:fichesSite) { $script:fichesSite.$cle } else { $null }
+    if ($modifiee) { @($modifiee.liste | Where-Object { $_ -and -not $_.masque }) }
+    else { @($fichesBase.$categorie) }
+}
+
+$pageCategorie = {
+    Titre $script:categorie
+    Bouton 'Retour aux solutions' { Page $pageSolutions }
+    Texte 'Odeur de brûlé ou batterie gonflée : arrête, et débranche seulement si c''est sans danger.' 10 '#FFB020'
+    foreach ($x in (FichesDe $script:categorie)) {
+        Texte $x.titre 13 '#00E5FF' 'Bold'
+        Texte $x.texte 11
+        if ("$($x.lien)" -match '^https://') {
+            $l = New-Object Windows.Forms.LinkLabel
+            $l.Text = 'Ouvrir le site'
+            $l.Tag = "$($x.lien)"
+            $l.LinkColor = Couleur '#00E5FF'
+            $l.AutoSize = $true
+            $l.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 14)
+            $l.Add_LinkClicked({ Ouvrir $this.Tag })
+            $zone.Controls.Add($l)
+        }
+    }
+}
+
+$pageSolutions = {
+    Titre 'Solutions'
+    Bouton 'Actualiser' { Page $pageSolutions }
+    $publiees = SolutionsPubliees
+    try { $script:fichesSite = Invoke-RestMethod -Uri "$base/contenu/solutions.json" -TimeoutSec 8 } catch { }
+    Texte 'Choisis un sujet' 14 '#00E5FF' 'Bold'
+    foreach ($c in $fichesBase.PSObject.Properties.Name) {
+        Bouton $c { $script:categorie = $this.Text; Page $pageCategorie }
+    }
+    Texte 'Solutions publiées par RépareToi' 14 '#00E5FF' 'Bold'
+    if ($null -eq $publiees) { Texte 'Sans Internet, les nouvelles solutions ne peuvent pas être affichées.' 10 '#B8C2F0'; return }
+    if (-not $publiees.Count) { Texte 'Aucune solution publiée pour le moment.' 10 '#B8C2F0' }
+    $vues = VuesConnues
+    foreach ($x in $publiees) {
+        if ($null -ne $vues -and $vues -notcontains $x.cle) { Texte "NOUVEAU  -  $($x.titre)" 12 '#FFB020' 'Bold' }
+        else { Texte $x.titre 12 '#FFFFFF' 'Bold' }
+        Texte $x.solution 11
+    }
+    NoterVues @($publiees | ForEach-Object { $_.cle })
+    Bouton 'Poser une question sur le site' { Ouvrir ($site + '#/demander-solution') }
+}
+
 # ---------- Apprendre ----------
 $lecons = [ordered]@{
     'La touche Windows et le menu Démarrer' = "La touche avec le logo Windows ouvre le menu Démarrer.`n1. Appuie dessus.`n2. Écris le nom de ce que tu cherches.`n3. Appuie sur Entrée."
@@ -1241,6 +1519,7 @@ Bouton 'Analyser' { Page $pageScan } $menu 196
 Bouton 'Mises à jour' { Page $pageMaj } $menu 196
 Bouton 'Pilotes' { Page $pagePilotes } $menu 196
 Bouton 'Réparer et nettoyer' { Page $pageEntretien } $menu 196
+Bouton 'Solutions' { Page $pageSolutions } $menu 196
 Bouton 'Apprendre Windows' { Page $pageApprendre } $menu 196
 Bouton 'Logiciels' { Page $pageLogiciels } $menu 196
 Bouton 'Mon compte' { Page $pageCompte } $menu 196
@@ -1303,8 +1582,14 @@ function NouvelleInedite {
     $texte
 }
 
+function AnnoncerSolutions {
+    $n = SolutionsInedites
+    if ($n -gt 0) { Avertir 'solution' 'RépareToi : nouvelle solution' "$n nouvelle(s) solution(s). Clique ici pour voir." }
+}
+
 function Veiller {
     ChercherMaj -Discret
+    AnnoncerSolutions
     $texte = NouvelleInedite
     if ($texte) {
         $script:nouvelle = $texte
@@ -1346,6 +1631,7 @@ $script:icone.Add_BalloonTipClicked({
     MontrerFenetre
     if ($script:sujet -eq 'maj') { ChercherMaj }
     elseif ($script:sujet -eq 'nouvelle') { Message $script:nouvelle }
+    elseif ($script:sujet -eq 'solution') { Page $pageSolutions }
 })
 
 # Le X ne ferme pas : la fenêtre va près de l'horloge.
@@ -1388,6 +1674,7 @@ $f.Add_Shown({
         [void][RT.Fenetre]::SetForegroundWindow($f.Handle)
     } catch { }
     ChercherMaj -Silencieux
+    AnnoncerSolutions
     $texte = NouvelleInedite
     if ($texte) { $script:nouvelle = $texte; Avertir 'nouvelle' 'RépareToi : nouvelle information' $texte }
 })
