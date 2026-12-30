@@ -18,7 +18,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 24
+$build = 25
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -145,6 +145,7 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
 # ---------- Nouveautés ----------
 # Une ligne par version, la plus récente en haut. À compléter à chaque mise à jour.
 $nouveautes = @(
+    @(25, 'Les boutons arrière et avant de la souris fonctionnent (aussi Alt + flèche gauche ou droite).'),
     @(24, 'Solutions : bouton Retour en haut et en bas, et chaque page s''ouvre au début.'),
     @(23, 'Nouvelle apparence, rapport de santé à imprimer ou en PDF, et journal des erreurs.'),
     @(22, 'Nouveau menu Solutions : fiches du site, solutions publiées et alerte pour les nouvelles.'),
@@ -364,7 +365,34 @@ function Bouton($t, $action, $parent = $zone, $largeur = 420) {
     $parent.Controls.Add($b)
 }
 
-function Page($action) {
+# Historique des pages, pour les boutons arrière et avant de la souris.
+$script:historique = New-Object Collections.ArrayList
+$script:position = -1
+function NoterPage($action) {
+    $vue = [pscustomobject]@{ action = $action; categorie = $script:categorie; lecon = $script:lecon; inscription = $script:inscription }
+    if ($script:position -ge 0) {
+        $ici = $script:historique[$script:position]
+        # Actualiser la page affichée n'ajoute rien à l'historique.
+        if ([object]::ReferenceEquals($ici.action, $action) -and $ici.categorie -eq $vue.categorie -and $ici.lecon -eq $vue.lecon -and $ici.inscription -eq $vue.inscription) { return }
+    }
+    while ($script:historique.Count -gt $script:position + 1) { $script:historique.RemoveAt($script:historique.Count - 1) }
+    [void]$script:historique.Add($vue)
+    $script:position = $script:historique.Count - 1
+}
+# -1 : page précédente. 1 : page suivante.
+function Naviguer($sens) {
+    $cible = $script:position + $sens
+    if ($cible -lt 0 -or $cible -ge $script:historique.Count) { return }
+    $script:position = $cible
+    $vue = $script:historique[$cible]
+    $script:categorie = $vue.categorie
+    $script:lecon = $vue.lecon
+    $script:inscription = $vue.inscription
+    Page $vue.action -DeLHistorique
+}
+
+function Page($action, [switch]$DeLHistorique) {
+    if (-not $DeLHistorique) { NoterPage $action }
     $zone.SuspendLayout()
     $zone.AutoScrollPosition = New-Object Drawing.Point(0, 0)   # toujours commencer en haut
     $zone.Controls.Clear()
@@ -1648,17 +1676,16 @@ $lecons = [ordered]@{
     'Sauvegarder ses photos et documents' = "1. Branche un disque externe.`n2. Copie tes dossiers Documents et Images dessus.`n3. Refais-le régulièrement.`nGarde une deuxième copie ailleurs, par exemple en ligne."
     'Reconnaître une arnaque' = "Une fenêtre qui affiche un numéro à appeler est une arnaque.`nNe donne jamais l'accès à ton ordinateur à un inconnu qui t'appelle.`nDans le doute, ferme tout et demande de l'aide."
 }
+$pageLecon = {
+    Titre $script:lecon
+    Texte $lecons[$script:lecon] 13
+    Bouton 'Retour aux leçons' { Page $pageApprendre }
+}
+
 $pageApprendre = {
     Titre 'Apprendre Windows (débutant)'
     foreach ($nom in $lecons.Keys) {
-        Bouton $nom {
-            $script:lecon = $this.Text
-            Page {
-                Titre $script:lecon
-                Texte $lecons[$script:lecon] 13
-                Bouton 'Retour aux leçons' { Page $pageApprendre }
-            }
-        }
+        Bouton $nom { $script:lecon = $this.Text; Page $pageLecon }
     }
 }
 
@@ -1840,6 +1867,41 @@ $f.Add_Shown({
 })
 
 foreach ($c in $menu.Controls) { if ($c -is [Windows.Forms.Button]) { $c.Height = 36 } }
+
+# ---------- Arrière et avant (souris ou clavier) ----------
+try {
+    Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
+using System;
+using System.Windows.Forms;
+public class FiltreNavigation : IMessageFilter {
+    public Action<int> Naviguer;
+    public bool PreFilterMessage(ref Message m) {
+        long w = m.WParam.ToInt64();
+        int sens = 0;
+        if (m.Msg == 0x020C) {                      // bouton de côté de la souris relâché
+            long bouton = (w >> 16) & 0xFFFF;
+            if (bouton == 1) sens = -1; else if (bouton == 2) sens = 1;
+        } else if (m.Msg == 0x0100) {               // touches « précédent » et « suivant »
+            if (w == 0xA6) sens = -1; else if (w == 0xA7) sens = 1;
+        } else if (m.Msg == 0x0104) {               // Alt + flèche
+            if (w == 0x25) sens = -1; else if (w == 0x27) sens = 1;
+        }
+        if (sens == 0 || Naviguer == null) return false;
+        Naviguer(sens);
+        return true;
+    }
+}
+'@
+    $filtre = New-Object FiltreNavigation
+    $filtre.Naviguer = [Action[int]] {
+        param($sens)
+        # Seulement quand la fenêtre principale est devant (pas pendant une tâche).
+        if ([Windows.Forms.Form]::ActiveForm -ne $f) { return }
+        try { Naviguer $sens } catch { NoterErreur 'Navigation' $_ }
+    }
+    [Windows.Forms.Application]::AddMessageFilter($filtre)
+} catch { NoterErreur 'Boutons de la souris' $_ }
+
 Page $pageBilan
 [Windows.Forms.Application]::Run($f)
 $script:icone.Visible = $false
