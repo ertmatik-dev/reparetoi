@@ -1,0 +1,897 @@
+﻿Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+[Windows.Forms.Application]::EnableVisualStyles()
+
+# Numéro de version : à augmenter à chaque mise à jour (002, 003...).
+$build = 6
+$version = 'Beta-Build-{0:D3}' -f $build
+$site = 'https://reparetoi.netlify.app/'
+$dossier = $PSScriptRoot
+$urlMaj = 'https://raw.githubusercontent.com/ertmatik-dev/reparetoi/main/windows'
+
+function Couleur($h) { [Drawing.ColorTranslator]::FromHtml($h) }
+function Police($taille, $style = 'Regular') { New-Object Drawing.Font('Segoe UI', $taille, [Drawing.FontStyle]$style) }
+function Go($o) { [math]::Round($o / 1GB) }
+
+function Ouvrir($cible) {
+    try { Start-Process $cible } catch { Message "Impossible d'ouvrir : $cible" }
+}
+function Message($t) { [void][Windows.Forms.MessageBox]::Show($t, 'RépareToi') }
+function Confirmer($t) { [Windows.Forms.MessageBox]::Show($t, 'RépareToi', 'YesNo', 'Question') -eq 'Yes' }
+
+# Prépare la commande : tout ce qu'elle écrit va dans un journal, puis un fichier signale la fin.
+function Preparer($commande, $journal, $encodage) {
+    $j = $journal.Replace("'", "''")
+    $enc = if ($encodage) { "try { [Console]::OutputEncoding = [Text.Encoding]::$encodage } catch {}; " } else { '' }
+    "$enc`$ProgressPreference='SilentlyContinue'; try { & { $commande } *>&1 | Out-File -LiteralPath '$j' -Encoding utf8 -Width 200 } finally { Set-Content -LiteralPath '$j.fin' 'fin' }"
+}
+
+# Lance une commande sans fenêtre PowerShell et montre l'avancement dans RépareToi.
+function Executer($titre, $commande, [switch]$Admin, $encodage) {
+    $script:journal = Join-Path $env:TEMP "RepareToi-$([guid]::NewGuid().ToString('N')).txt"
+    $code = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((Preparer $commande $script:journal $encodage)))
+    $arguments = "-NoProfile -NonInteractive -EncodedCommand $code"
+    try {
+        if ($Admin) {
+            Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList $arguments -ErrorAction Stop
+        } else {
+            $info = New-Object Diagnostics.ProcessStartInfo('powershell.exe', $arguments)
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            [void][Diagnostics.Process]::Start($info)
+        }
+    } catch { Message 'Action annulée.'; return }
+
+    $d = New-Object Windows.Forms.Form
+    $d.Text = 'RépareToi'
+    $d.ClientSize = New-Object Drawing.Size(660, 460)
+    $d.StartPosition = 'CenterParent'
+    $d.BackColor = Couleur '#070B1F'
+    $d.ForeColor = [Drawing.Color]::White
+
+    $script:sortie = New-Object Windows.Forms.TextBox
+    $script:sortie.Multiline = $true
+    $script:sortie.ReadOnly = $true
+    $script:sortie.ScrollBars = 'Both'
+    $script:sortie.WordWrap = $false
+    $script:sortie.Font = New-Object Drawing.Font('Consolas', 10)
+    $script:sortie.BackColor = Couleur '#111936'
+    $script:sortie.ForeColor = [Drawing.Color]::White
+    $script:sortie.Dock = 'Fill'
+
+    $script:barre = New-Object Windows.Forms.ProgressBar
+    $script:barre.Style = 'Marquee'
+    $script:barre.Dock = 'Top'
+    $script:barre.Height = 14
+
+    $script:etatTache = New-Object Windows.Forms.Label
+    $script:etatTache.Text = "$titre`nEn cours, merci de patienter..."
+    $script:etatTache.Font = Police 12 'Bold'
+    $script:etatTache.ForeColor = Couleur '#00E5FF'
+    $script:etatTache.Dock = 'Top'
+    $script:etatTache.Height = 62
+    $script:etatTache.Padding = New-Object Windows.Forms.Padding(8)
+    $script:titreTache = $titre
+    $script:fini = $false
+
+    $d.Controls.Add($script:sortie)
+    $d.Controls.Add($script:barre)
+    $d.Controls.Add($script:etatTache)
+
+    $minuterie = New-Object Windows.Forms.Timer
+    $minuterie.Interval = 1000
+    $minuterie.Add_Tick({
+        $termine = Test-Path -LiteralPath "$($script:journal).fin"
+        try {
+            $flux = New-Object IO.FileStream($script:journal, 'Open', 'Read', 'ReadWrite')
+            $lecteur = New-Object IO.StreamReader($flux, [Text.Encoding]::UTF8)
+            $texte = $lecteur.ReadToEnd().Replace("`0", '')
+            $lecteur.Close()
+            $texte = ($texte -split "`r?`n") -join "`r`n"
+            if ($texte -ne $script:sortie.Text) {
+                $script:sortie.Text = $texte
+                $script:sortie.SelectionStart = $texte.Length
+                $script:sortie.ScrollToCaret()
+            }
+        } catch { }
+        if ($termine) {
+            $script:fini = $true
+            $this.Stop()
+            $script:barre.Visible = $false
+            $script:etatTache.Text = "$($script:titreTache)`nTerminé. Tu peux fermer cette fenêtre."
+        }
+    })
+    $d.Add_FormClosing({
+        param($emetteur, $e)
+        if (-not $script:fini -and -not (Confirmer 'La tâche n''est pas terminée. Elle continuera sans être affichée. Fermer quand même ?')) { $e.Cancel = $true }
+    })
+    $minuterie.Start()
+    [void]$d.ShowDialog($f)
+    $minuterie.Dispose()
+    $d.Dispose()
+    if ($script:fini) { Remove-Item -LiteralPath $script:journal, "$($script:journal).fin" -Force -ErrorAction SilentlyContinue }
+}
+
+# ---------- Mise à jour ----------
+# Seuls ces fichiers peuvent être remplacés.
+$fichiersMaj = 'RepareToi.ps1', 'MonOrdi.ps1', 'logo.png'
+
+# Télécharge tout à part, vérifie chaque fichier, puis seulement remplace.
+function InstallerMaj($maj) {
+    $temp = Join-Path ([IO.Path]::GetTempPath()) "RepareToi-maj-$([guid]::NewGuid().ToString('N'))"
+    [void](New-Item -ItemType Directory -Path $temp)
+    try {
+        foreach ($nom in $fichiersMaj) {
+            $attendu = "$($maj.fichiers.$nom)"
+            if (-not $attendu) { throw "Liste incomplète : $nom" }
+            $cible = Join-Path $temp $nom
+            Invoke-WebRequest -Uri "$urlMaj/$($nom)?b=$($maj.build)" -OutFile $cible -UseBasicParsing -TimeoutSec 60
+            if ((Get-FileHash -LiteralPath $cible -Algorithm SHA256).Hash -ne $attendu) { throw "Fichier incomplet ou différent : $nom" }
+        }
+        foreach ($nom in $fichiersMaj) {
+            $place = Join-Path $dossier $nom
+            if (Test-Path -LiteralPath $place) { Copy-Item -LiteralPath $place -Destination "$place.ancien" -Force }
+            Copy-Item -LiteralPath (Join-Path $temp $nom) -Destination $place -Force
+        }
+    } finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+function ChercherMaj([switch]$Silencieux) {
+    try {
+        $ProgressPreference = 'SilentlyContinue'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $maj = Invoke-RestMethod -Uri "$urlMaj/maj.json?t=$([DateTime]::Now.Ticks)" -TimeoutSec 6
+        $nouveau = [int]$maj.build
+    } catch {
+        if (-not $Silencieux) { Message 'Impossible de vérifier les mises à jour. Vérifie ta connexion Internet.' }
+        return
+    }
+    if ($nouveau -le $build) {
+        if (-not $Silencieux) { Message "Tu as déjà la dernière version ($version)." }
+        return
+    }
+    if (-not (Confirmer ("Une nouvelle version est offerte : Beta-Build-{0:D3}.`nTu as $version.`n`nL'installer maintenant ?" -f $nouveau))) { return }
+    try { InstallerMaj $maj }
+    catch { Message "La mise à jour n'a pas été faite. Ton programme n'a pas changé.`n$($_.Exception.Message)"; return }
+    Message 'Mise à jour installée. RépareToi va redémarrer.'
+    Start-Process wscript.exe -ArgumentList "`"$(Join-Path $dossier 'Ouvrir RepareToi.vbs')`""
+    $f.Close()
+}
+
+# ---------- Fenêtre ----------
+$f = New-Object Windows.Forms.Form
+$f.Text = "RépareToi pour Windows  -  $version"
+$f.ClientSize = New-Object Drawing.Size(880, 660)
+$f.MinimumSize = New-Object Drawing.Size(896, 620)
+$f.StartPosition = 'CenterScreen'
+$f.BackColor = Couleur '#070B1F'
+$f.ForeColor = [Drawing.Color]::White
+
+$zone = New-Object Windows.Forms.FlowLayoutPanel
+$zone.Dock = 'Fill'
+$zone.FlowDirection = 'TopDown'
+$zone.WrapContents = $false
+$zone.AutoScroll = $true
+$zone.Padding = New-Object Windows.Forms.Padding(20)
+
+$menu = New-Object Windows.Forms.FlowLayoutPanel
+$menu.Dock = 'Left'
+$menu.Width = 220
+$menu.FlowDirection = 'TopDown'
+$menu.WrapContents = $false
+$menu.BackColor = Couleur '#111936'
+$menu.Padding = New-Object Windows.Forms.Padding(10)
+$menu.AutoScroll = $true
+
+$f.Controls.Add($zone)
+$f.Controls.Add($menu)
+
+# Logo : dans le menu et comme icône de la fenêtre.
+$fichierLogo = Join-Path $dossier 'logo.png'
+if (Test-Path -LiteralPath $fichierLogo) {
+    try {
+        $logo = New-Object Drawing.Bitmap($fichierLogo)
+        $image = New-Object Windows.Forms.PictureBox
+        $image.Image = $logo
+        $image.SizeMode = 'Zoom'
+        $image.Size = New-Object Drawing.Size(196, 72)
+        $menu.Controls.Add($image)
+        $nomApp = New-Object Windows.Forms.Label
+        $nomApp.Text = 'RépareToi'
+        $nomApp.Font = Police 15 'Bold'
+        $nomApp.TextAlign = 'MiddleCenter'
+        $nomApp.Size = New-Object Drawing.Size(196, 36)
+        $menu.Controls.Add($nomApp)
+        $f.Icon = [Drawing.Icon]::FromHandle($logo.GetHicon())
+    } catch { }
+}
+
+function Texte($t, $taille = 11, $couleur = '#FFFFFF', $style = 'Regular') {
+    $e = New-Object Windows.Forms.Label
+    $e.UseMnemonic = $false
+    $e.Text = $t
+    $e.Font = Police $taille $style
+    $e.ForeColor = Couleur $couleur
+    $e.AutoSize = $true
+    $e.MaximumSize = New-Object Drawing.Size(590, 0)
+    $e.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 10)
+    $zone.Controls.Add($e)
+}
+function Titre($t) { Texte $t 18 '#00E5FF' 'Bold' }
+
+function Bouton($t, $action, $parent = $zone, $largeur = 420) {
+    $b = New-Object Windows.Forms.Button
+    $b.Text = $t
+    $b.Size = New-Object Drawing.Size($largeur, 42)
+    $b.FlatStyle = 'Flat'
+    $b.BackColor = Couleur '#00E5FF'
+    $b.ForeColor = Couleur '#070B1F'
+    $b.Font = Police 10 'Bold'
+    $b.Tag = $action
+    $b.Add_Click({ & $this.Tag })
+    $parent.Controls.Add($b)
+}
+
+function Page($action) {
+    $zone.SuspendLayout()
+    $zone.Controls.Clear()
+    $f.Cursor = 'WaitCursor'
+    try { & $action } catch { Texte "Erreur : $($_.Exception.Message)" 11 '#EF4444' }
+    $f.Cursor = 'Default'
+    $zone.ResumeLayout()
+}
+
+function Etat($ok, $t) {
+    if ($ok) { Texte "OK  -  $t" 11 '#22C55E' } else { Texte "À VÉRIFIER  -  $t" 11 '#FFB020' 'Bold' }
+}
+
+# ---------- Bilan de santé (lecture seulement) ----------
+$pageBilan = {
+    Titre 'Bilan de santé'
+    Texte 'Ce bilan regarde seulement. Il ne change rien sur ton ordinateur.' 10 '#B8C2F0'
+    try {
+        $c = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'"
+        $pct = [int](100 * $c.FreeSpace / $c.Size)
+        Etat ($pct -gt 10) "Espace libre sur C: : $(Go $c.FreeSpace) Go sur $(Go $c.Size) Go ($pct %)"
+    } catch { Texte 'Espace du disque : impossible à lire.' }
+    try {
+        foreach ($d in Get-PhysicalDisk) {
+            Etat (($d.MediaType -ne 'HDD') -and ($d.HealthStatus -eq 'Healthy')) "Disque $($d.FriendlyName) : type $($d.MediaType), état $($d.HealthStatus)"
+        }
+    } catch { Texte 'Type de disque : impossible à lire.' }
+    try {
+        $ram = Go (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
+        Etat ($ram -ge 8) "Mémoire : $ram Go (8 Go ou plus est recommandé)"
+    } catch { Texte 'Mémoire : impossible à lire.' }
+    try {
+        $av = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct)
+        Etat ($av.Count -gt 0) "Antivirus détecté : $(($av.displayName | Select-Object -Unique) -join ', ')"
+    } catch { Texte 'Antivirus : impossible à lire.' }
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem
+        $jours = [int]((Get-Date) - $os.LastBootUpTime).TotalDays
+        Etat ($jours -lt 7) "Dernier redémarrage complet : il y a $jours jour(s)"
+        Etat ([int]$os.BuildNumber -ge 22000) "$($os.Caption)"
+    } catch { Texte 'Version de Windows : impossible à lire.' }
+    Bouton 'C''est quoi mon ordi ? (détails et envoi au compte)' {
+        Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$dossier\MonOrdi.ps1`""
+    }
+    Bouton 'Voir les solutions : ordinateur lent' { Ouvrir ($site + '#/ordinateur-lent') }
+}
+
+# ---------- Analyses ----------
+$pageScan = {
+    Titre 'Analyser mon ordinateur'
+    Texte 'L''avancement s''affiche dans une fenêtre RépareToi. Une analyse peut rester silencieuse plusieurs minutes.' 10 '#B8C2F0'
+    Bouton 'Analyse antivirus rapide (Microsoft Defender)' {
+        Executer 'Analyse antivirus rapide' 'Write-Host "Analyse rapide en cours..."; try { Start-MpScan -ScanType QuickScan -ErrorAction Stop; Write-Host "Terminé. Ouvre Sécurité Windows pour voir le résultat." } catch { Write-Host "Defender ne peut pas analyser. Si tu as un autre antivirus, utilise le sien." }'
+    }
+    Bouton 'Analyse antivirus complète (peut durer des heures)' {
+        if (Confirmer 'L''analyse complète peut durer plusieurs heures. Commencer ?') {
+            Executer 'Analyse antivirus complète' 'Write-Host "Analyse complète en cours..."; try { Start-MpScan -ScanType FullScan -ErrorAction Stop; Write-Host "Terminé." } catch { Write-Host "Defender ne peut pas analyser. Si tu as un autre antivirus, utilise le sien." }'
+        }
+    }
+    Bouton 'Publiciels : page officielle d''AdwCleaner' { Ouvrir 'https://www.malwarebytes.com/adwcleaner' }
+    Bouton 'Vérifier les fichiers de Windows (administrateur)' {
+        if (Confirmer 'Windows va vérifier et réparer ses propres fichiers. Cela peut prendre 30 minutes. Continuer ?') { Executer 'Vérification des fichiers de Windows' 'sfc /scannow' -Admin -encodage 'Unicode' }
+    }
+    Bouton 'Vérifier le disque C: (administrateur)' { Executer 'Vérification du disque C:' 'chkdsk C: /scan' -Admin }
+    Bouton 'Ouvrir Sécurité Windows' { Ouvrir 'windowsdefender:' }
+    Bouton 'Scanner les périphériques et les pilotes' { Page $pagePilotes }
+}
+
+# ---------- Mises à jour ----------
+$pageMaj = {
+    Titre 'Mises à jour'
+    Texte 'Branche ton ordinateur portable et enregistre ton travail avant de commencer.' 10 '#B8C2F0'
+    Bouton 'Ouvrir Windows Update' { Ouvrir 'ms-settings:windowsupdate' }
+    Bouton 'Voir les programmes à mettre à jour' {
+        if (Get-Command winget -ErrorAction SilentlyContinue) { Executer 'Programmes à mettre à jour' 'winget upgrade --accept-source-agreements' -encodage 'UTF8' }
+        else { Message 'L''outil winget n''est pas installé. Installe « Programme d''installation d''application » depuis le Microsoft Store.' }
+    }
+    Bouton 'Mettre à jour tous les programmes' {
+        if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Message 'L''outil winget n''est pas installé.' }
+        elseif (Confirmer 'Tous les programmes de la liste seront mis à jour. Ferme-les avant. En continuant, tu acceptes les conditions de ces programmes. Continuer ?') { Executer 'Mise à jour des programmes' 'winget upgrade --all --accept-source-agreements --accept-package-agreements' -encodage 'UTF8' }
+    }
+}
+
+# ---------- Pilotes ----------
+# Identifiant matériel (celui que Windows utilise pour reconnaître un appareil).
+function IdMateriel($id) {
+    if ($id -match '^(PCI\\VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4}|USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}|HDAUDIO\\FUNC_[0-9A-F]{2}&VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4})') { $matches[1] } else { '' }
+}
+
+# Page officielle du fabricant de la pièce, quand on le reconnaît.
+function SiteFabricant($id, $nom) {
+    $code = if ($id -match '(VEN|VID)_([0-9A-F]{4})') { $matches[2] } else { '' }
+    switch ($code) {
+        '10DE' { return 'https://www.nvidia.com/Download/index.aspx' }
+        '1002' { return 'https://www.amd.com/en/support' }
+        '1022' { return 'https://www.amd.com/en/support' }
+        '8086' { return 'https://www.intel.com/content/www/us/en/support/detect.html' }
+        '8087' { return 'https://www.intel.com/content/www/us/en/support/detect.html' }
+        '10EC' { return 'https://www.realtek.com/' }
+        '046D' { return 'https://support.logi.com' }
+        '1532' { return 'https://support.razer.com' }
+        '04F9' { return 'https://support.brother.com' }
+        '04A9' { return 'https://www.canon.ca' }
+        '04B8' { return 'https://epson.ca' }
+        '03F0' { return 'https://support.hp.com' }
+    }
+    switch -Regex ($nom) {
+        'Brother' { return 'https://support.brother.com' }
+        'Canon' { return 'https://www.canon.ca' }
+        'Epson' { return 'https://epson.ca' }
+        '\bHP\b|Hewlett' { return 'https://support.hp.com' }
+        'Lexmark' { return 'https://support.lexmark.com' }
+        'Xerox' { return 'https://www.support.xerox.com' }
+    }
+    ''
+}
+
+function Lien($t, $url, $parent) {
+    $b = New-Object Windows.Forms.Button
+    $b.Text = $t
+    $b.Size = New-Object Drawing.Size(270, 34)
+    $b.FlatStyle = 'Flat'
+    $b.ForeColor = Couleur '#00E5FF'
+    $b.Font = Police 9 'Bold'
+    $b.Tag = $url
+    $b.Add_Click({ Ouvrir $this.Tag })
+    $parent.Controls.Add($b)
+}
+
+# Pourquoi un pilote à jour compte, selon le type d'appareil.
+$pourquoi = @{
+    DISPLAY   = 'Corrige les écrans noirs, les saccades et les plantages en vidéo ou en jeu, et ferme des failles de sécurité.'
+    NET       = 'Aide à éviter les coupures de connexion et la lenteur, et ferme des failles de sécurité.'
+    MEDIA     = 'Aide à régler l''absence de son, les grésillements et les problèmes de micro.'
+    BLUETOOTH = 'Aide les écouteurs, souris et claviers sans fil à rester connectés, et ferme des failles de sécurité.'
+    CAMERA    = 'Aide la caméra à fonctionner dans les appels vidéo, surtout après une mise à jour de Windows.'
+    IMAGE     = 'Aide la caméra ou le numériseur à être reconnu, surtout après une mise à jour de Windows.'
+    Imprimante = 'Aide à éviter les impressions bloquées et les fonctions manquantes, comme le numériseur ou le recto verso.'
+    Erreur    = 'Sans un bon pilote, cet appareil peut fonctionner à moitié ou pas du tout.'
+}
+
+function Appareil($nom, $detail, $id, $erreur, $raison) {
+    if ($erreur) { Texte "À VÉRIFIER  -  $nom" 11 '#FFB020' 'Bold' } else { Texte $nom 11 '#FFFFFF' 'Bold' }
+    if ($detail) { Texte $detail 9 '#B8C2F0' }
+    if ($raison) { Texte "Pourquoi le garder à jour : $raison" 9 '#FFFFFF' }
+    $rangee = New-Object Windows.Forms.FlowLayoutPanel
+    $rangee.AutoSize = $true
+    $rangee.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 14)
+    $url = SiteFabricant $id $nom
+    if ($url) { Lien 'Site du fabricant' $url $rangee }
+    $materiel = IdMateriel $id
+    if ($materiel) { Lien 'Catalogue Microsoft Update' ('https://www.catalog.update.microsoft.com/Search.aspx?q=' + [uri]::EscapeDataString($materiel)) $rangee }
+    if ($rangee.Controls.Count) { $zone.Controls.Add($rangee) }
+}
+
+# Recherche, parmi les pilotes de Windows Update, ceux qui sont offerts pour CET ordinateur.
+$cherchePilotes = @'
+try {
+    Write-Output "Recherche auprès de Windows Update (quelques minutes)..."
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $trouves = $session.CreateUpdateSearcher().Search("IsInstalled=0 and Type='Driver' and IsHidden=0").Updates
+    if ($trouves.Count -eq 0) { Write-Output "Windows Update ne propose aucun nouveau pilote pour cet ordinateur." }
+    else {
+        Write-Output "$($trouves.Count) pilote(s) proposé(s) :"
+        foreach ($p in $trouves) { Write-Output " - $($p.Title)" }
+        Write-Output "Pour les installer, ferme cette fenêtre et clique sur « Télécharger et installer »."
+    }
+} catch { Write-Output "La recherche n'a pas fonctionné : $($_.Exception.Message)" }
+'@
+
+$installePilotes = @'
+try {
+    Write-Output "Création d'un point de restauration..."
+    try { Checkpoint-Computer -Description "RépareToi avant pilotes" -RestorePointType DEVICE_DRIVER_INSTALL -ErrorAction Stop -WarningAction Stop; Write-Output "Point de restauration créé." }
+    catch { Write-Output "Aucun nouveau point de restauration (protection désactivée ou point déjà récent)." }
+    Write-Output "Recherche des pilotes..."
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $trouves = $session.CreateUpdateSearcher().Search("IsInstalled=0 and Type='Driver' and IsHidden=0").Updates
+    $choisis = New-Object -ComObject Microsoft.Update.UpdateColl
+    foreach ($p in $trouves) {
+        if ($p.InstallationBehavior.CanRequestUserInput) { Write-Output "Ignoré (à installer par Windows Update) : $($p.Title)"; continue }
+        if (-not $p.EulaAccepted) { $p.AcceptEula() }
+        [void]$choisis.Add($p)
+    }
+    if ($choisis.Count -eq 0) { Write-Output "Aucun pilote à installer." }
+    else {
+        Write-Output "Téléchargement de $($choisis.Count) pilote(s)..."
+        $t = $session.CreateUpdateDownloader(); $t.Updates = $choisis; [void]$t.Download()
+        Write-Output "Installation..."
+        $i = $session.CreateUpdateInstaller(); $i.Updates = $choisis; $r = $i.Install()
+        for ($n = 0; $n -lt $choisis.Count; $n++) {
+            $ok = if ($r.GetUpdateResult($n).ResultCode -eq 2) { "Installé" } else { "Non installé" }
+            Write-Output "$ok : $($choisis.Item($n).Title)"
+        }
+        if ($r.RebootRequired) { Write-Output "Redémarre ton ordinateur pour terminer." }
+    }
+} catch { Write-Output "L'installation n'a pas fonctionné : $($_.Exception.Message)" }
+'@
+
+$pagePilotes = {
+    Titre 'Périphériques et pilotes'
+    $s = Get-CimInstance Win32_ComputerSystem
+    $serie = (Get-CimInstance Win32_BIOS).SerialNumber
+    $carte = Get-CimInstance Win32_BaseBoard
+    Texte "Ordinateur : $($s.Manufacturer) $($s.Model)`nNuméro de série : $serie`nCarte mère : $($carte.Manufacturer) $($carte.Product)"
+    $script:serie = $serie
+    Bouton 'Copier le numéro de série' { if ($script:serie) { [Windows.Forms.Clipboard]::SetText($script:serie) } }
+    $script:support = switch -Regex ($s.Manufacturer) {
+        'Dell' { 'https://www.dell.com/support'; break }
+        'HP|Hewlett' { 'https://support.hp.com'; break }
+        'Lenovo' { 'https://pcsupport.lenovo.com'; break }
+        'ASUS' { 'https://www.asus.com/support/'; break }
+        'Acer' { 'https://www.acer.com/support'; break }
+        'Micro-Star|MSI' { 'https://www.msi.com/support'; break }
+        'Microsoft' { 'https://support.microsoft.com/surface'; break }
+        default { '' }
+    }
+    if ($script:support) { Bouton 'Page de soutien officielle du fabricant' { Ouvrir $script:support } }
+    else { Texte 'Fabricant non reconnu. Si c''est un ordinateur assemblé, cherche le modèle de la carte mère sur le site de son fabricant.' }
+    Bouton 'Pilotes proposés par Windows (mises à jour facultatives)' { Ouvrir 'ms-settings:windowsupdate-optionalupdates' }
+    Bouton 'Ouvrir le Gestionnaire de périphériques' { Ouvrir 'devmgmt.msc' }
+    Texte 'Nouvelles versions' 15 '#00E5FF' 'Bold'
+    Texte 'Windows Update vérifie quels pilotes il offre pour ton ordinateur. Le fabricant peut parfois en avoir de plus récents sur son site.' 10 '#B8C2F0'
+    Bouton 'Chercher de nouveaux pilotes' { Executer 'Recherche de nouveaux pilotes' $cherchePilotes -encodage 'UTF8' }
+    Bouton 'Télécharger et installer (administrateur)' {
+        if (Confirmer 'Les pilotes proposés par Windows Update seront téléchargés et installés. Enregistre ton travail et branche ton portable. L''écran peut clignoter. Tu acceptes les conditions de ces pilotes. Continuer ?') {
+            Executer 'Installation des pilotes' $installePilotes -Admin -encodage 'UTF8'
+        }
+    }
+    Texte 'Périphériques' 15 '#00E5FF' 'Bold'
+    Texte 'Utilise d''abord la page du fabricant de l''ordinateur et Windows Update. Les liens ci-dessous servent si un appareil ne fonctionne pas. Le programme ne peut pas savoir s''il existe une version plus récente.' 10 '#B8C2F0'
+    $pilotes = @(Get-CimInstance Win32_PnPSignedDriver)
+    $problemes = @(Get-CimInstance Win32_PnPEntity | Where-Object { $_.ConfigManagerErrorCode -ne 0 })
+    if ($problemes.Count -eq 0) { Etat $true 'Windows ne signale aucun appareil en erreur.' }
+    foreach ($a in $problemes) {
+        $nom = if ($a.Name) { $a.Name } else { 'Appareil inconnu' }
+        Appareil $nom "Code d'erreur Windows : $($a.ConfigManagerErrorCode)" $a.PNPDeviceID $true $pourquoi.Erreur
+    }
+    $categories = [ordered]@{ DISPLAY = 'Carte graphique'; NET = 'Réseau'; MEDIA = 'Son'; BLUETOOTH = 'Bluetooth'; CAMERA = 'Caméra'; IMAGE = 'Caméra ou numériseur' }
+    $enErreur = @($problemes.PNPDeviceID)
+    foreach ($c in $categories.Keys) {
+        $liste = @($pilotes | Where-Object { $_.DeviceClass -eq $c -and $_.DeviceID -match '^(PCI|USB|HDAUDIO)\\' -and $enErreur -notcontains $_.DeviceID } | Sort-Object DeviceName -Unique)
+        foreach ($a in $liste) {
+            $date = if ($a.DriverDate) { ' du ' + $a.DriverDate.ToString('yyyy-MM-dd') } else { '' }
+            Appareil $a.DeviceName "$($categories[$c])  -  pilote $($a.DriverVersion)$date" $a.DeviceID $false $pourquoi[$c]
+        }
+    }
+    $imprimantes = @(Get-CimInstance Win32_Printer | Where-Object { $_.Name -notmatch 'PDF|XPS|Fax|OneNote' })
+    foreach ($i in $imprimantes) { Appareil $i.Name "Imprimante  -  $($i.DriverName)" '' $false $pourquoi.Imprimante }
+    Texte 'Évite les programmes « mise à jour de pilotes » trouvés sur Internet. Prends les pilotes chez le fabricant ou par Windows.' 10 '#FFB020'
+}
+
+# ---------- Entretien ----------
+$pageEntretien = {
+    Titre 'Réparer et faire de la place'
+    Bouton 'Internet : vider le cache DNS' { Executer 'Cache DNS' 'ipconfig /flushdns' }
+    Bouton 'Internet : réinitialiser le réseau (administrateur)' {
+        if (Confirmer 'La connexion réseau sera réinitialisée et tu devras redémarrer. Les réglages réseau particuliers (VPN, IP fixe) peuvent être à refaire. Continuer ?') {
+            Executer 'Réinitialisation du réseau' 'netsh winsock reset; netsh int ip reset; Write-Host "Redémarre ton ordinateur."' -Admin
+        }
+    }
+    Bouton 'Supprimer les fichiers temporaires' {
+        $vieux = @(Get-ChildItem $env:TEMP -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-2) })
+        $mo = [math]::Round(($vieux | Measure-Object Length -Sum).Sum / 1MB)
+        if ($vieux.Count -eq 0) { Message 'Aucun fichier temporaire de plus de 2 jours.' }
+        elseif (Confirmer "$($vieux.Count) fichiers temporaires de plus de 2 jours ($mo Mo). Les supprimer ?") {
+            $vieux | Remove-Item -Force -ErrorAction SilentlyContinue
+            Message 'Nettoyage terminé. Les fichiers en cours d''utilisation ont été gardés.'
+        }
+    }
+    Bouton 'Ouvrir les réglages de stockage' { Ouvrir 'ms-settings:storagesense' }
+    Bouton 'Programmes qui démarrent avec Windows' { Ouvrir 'ms-settings:startupapps' }
+}
+
+# ---------- Logiciels (installation groupée avec winget, l'outil de Microsoft) ----------
+$logiciels = @(
+    @('Navigateurs', 'Google Chrome', 'Google.Chrome', 'https://www.google.com/chrome/'),
+    @('Navigateurs', 'Mozilla Firefox', 'Mozilla.Firefox', 'https://www.mozilla.org/fr/firefox/'),
+    @('Navigateurs', 'Brave', 'Brave.Brave', 'https://brave.com/fr/'),
+    @('Documents', 'LibreOffice (bureautique gratuite)', 'TheDocumentFoundation.LibreOffice', 'https://fr.libreoffice.org/'),
+    @('Documents', 'Adobe Acrobat Reader (PDF)', 'Adobe.Acrobat.Reader.64-bit', 'https://get.adobe.com/fr/reader/'),
+    @('Documents', 'Notepad++', 'Notepad++.Notepad++', 'https://notepad-plus-plus.org/'),
+    @('Musique et vidéo', 'VLC', 'VideoLAN.VLC', 'https://www.videolan.org/vlc/'),
+    @('Musique et vidéo', 'Spotify', 'Spotify.Spotify', 'https://www.spotify.com/'),
+    @('Communication', 'Zoom', 'Zoom.Zoom', 'https://zoom.us/download'),
+    @('Communication', 'Discord', 'Discord.Discord', 'https://discord.com/'),
+    @('Communication', 'Thunderbird (courriel)', 'Mozilla.Thunderbird', 'https://www.thunderbird.net/fr/'),
+    @('Outils et sécurité', '7-Zip (fichiers compressés)', '7zip.7zip', 'https://7-zip.org'),
+    @('Outils et sécurité', 'Bitwarden (mots de passe)', 'Bitwarden.Bitwarden', 'https://bitwarden.com/download/'),
+    @('Outils et sécurité', 'Malwarebytes (antivirus, version gratuite limitée)', 'Malwarebytes.Malwarebytes', 'https://www.malwarebytes.com/'),
+    @('Outils et sécurité', 'CrystalDiskInfo (santé du disque)', 'CrystalDewWorld.CrystalDiskInfo', 'https://crystalmark.info/en/software/crystaldiskinfo/')
+)
+
+function CommandeInstallation($choisis) {
+    $liste = ($choisis | ForEach-Object { "@('$($_[2])','$($_[1].Replace("'", "''"))')" }) -join ','
+    @"
+foreach (`$a in @($(if ($choisis.Count -eq 1) { ',' })$liste)) {
+    Write-Output "Installation de `$(`$a[1])..."
+    winget install --id `$a[0] -e --source winget --silent --accept-source-agreements --accept-package-agreements | Out-Null
+    if (`$LASTEXITCODE -eq 0) { Write-Output "   Installé." }
+    else {
+        winget list --id `$a[0] -e --accept-source-agreements | Out-Null
+        if (`$LASTEXITCODE -eq 0) { Write-Output "   Déjà installé." } else { Write-Output "   Pas installé. Utilise le lien du site officiel." }
+    }
+}
+Write-Output "Fini."
+"@
+}
+
+$pageLogiciels = {
+    Titre 'Logiciels'
+    Texte 'Coche les logiciels voulus, puis clique sur « Installer la sélection ». Ils sont téléchargés avec winget, l''outil de Microsoft.' 10 '#B8C2F0'
+    $script:cases = @()
+    $categorie = ''
+    foreach ($l in $logiciels) {
+        if ($l[0] -ne $categorie) { $categorie = $l[0]; Texte $categorie 13 '#00E5FF' 'Bold' }
+        $rangee = New-Object Windows.Forms.FlowLayoutPanel
+        $rangee.AutoSize = $true
+        $rangee.WrapContents = $false
+        $rangee.Margin = New-Object Windows.Forms.Padding(0)
+        $case = New-Object Windows.Forms.CheckBox
+        $case.Text = $l[1]
+        $case.Tag = $l
+        $case.Font = Police 11
+        $case.Size = New-Object Drawing.Size(440, 28)
+        $lienSite = New-Object Windows.Forms.LinkLabel
+        $lienSite.Text = 'Site officiel'
+        $lienSite.Tag = $l[3]
+        $lienSite.LinkColor = Couleur '#00E5FF'
+        $lienSite.AutoSize = $true
+        $lienSite.Margin = New-Object Windows.Forms.Padding(0, 6, 0, 0)
+        $lienSite.Add_LinkClicked({ Ouvrir $this.Tag })
+        $rangee.Controls.Add($case)
+        $rangee.Controls.Add($lienSite)
+        $zone.Controls.Add($rangee)
+        $script:cases += $case
+    }
+    Bouton 'Installer la sélection' {
+        $choisis = @($script:cases | Where-Object { $_.Checked } | ForEach-Object { , $_.Tag })
+        if ($choisis.Count -eq 0) { Message 'Coche au moins un logiciel.' }
+        elseif (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Message 'L''outil winget n''est pas installé. Installe « Programme d''installation d''application » depuis le Microsoft Store, ou utilise les liens « Site officiel ».' }
+        elseif (Confirmer "Installer $($choisis.Count) logiciel(s) ? En continuant, tu acceptes leurs conditions d'utilisation. Windows peut te demander « Oui ou Non ».") {
+            Executer 'Installation des logiciels' (CommandeInstallation $choisis) -encodage 'UTF8'
+        }
+    }
+}
+
+# ---------- Mon compte ----------
+$base = 'https://reparetoi-50576-default-rtdb.firebaseio.com'
+$cleWeb = 'AIzaSyDBvOIl6iKlwwSz3bHej1-3K4vKfIOE1Lw'   # clé publique du site, la même que sur le Web
+$script:session = $null   # gardée en mémoire seulement, rien n'est écrit sur l'ordinateur
+
+# Appel au service de connexion (le même que le site).
+function ServiceCompte($action, $corps) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $octets = [Text.Encoding]::UTF8.GetBytes(($corps | ConvertTo-Json))
+    Invoke-RestMethod -Method Post -Uri "https://identitytoolkit.googleapis.com/v1/accounts:$($action)?key=$cleWeb" -Headers @{ 'X-Firebase-Locale' = 'fr' } -Body $octets -ContentType 'application/json; charset=utf-8' -TimeoutSec 20
+}
+
+function ErreurCompte($d) {
+    if ($d -match 'EMAIL_EXISTS') { return 'Ce courriel a déjà un compte. Choisis « J''ai déjà un compte ».' }
+    if ($d -match 'WEAK_PASSWORD|PASSWORD_DOES_NOT_MEET') { return 'Choisis un mot de passe plus long (au moins 6 caractères).' }
+    if ($d -match 'INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND') { return 'Courriel ou mot de passe incorrect.' }
+    if ($d -match 'INVALID_EMAIL') { return 'Ce courriel n''est pas valide.' }
+    if ($d -match 'TOO_MANY_ATTEMPTS') { return 'Trop d''essais. Réessaie dans quelques minutes.' }
+    if ($d -match 'USER_DISABLED') { return 'Ce compte est désactivé.' }
+    'Ça n''a pas fonctionné. Vérifie ta connexion Internet.'
+}
+
+function CourrielVerifie {
+    try { [bool](ServiceCompte 'lookup' @{ idToken = $script:session.jeton }).users[0].emailVerified } catch { $false }
+}
+
+function EnvoyerVerification {
+    try { ServiceCompte 'sendOobCode' @{ requestType = 'VERIFY_EMAIL'; idToken = $script:session.jeton } | Out-Null; $true } catch { $false }
+}
+
+# Crée la fiche du compte si elle n'existe pas, comme le fait le site.
+function AssurerProfil($nom) {
+    $adresse = "$base/users/$($script:session.uid).json?auth=$($script:session.jeton)"
+    $profil = Invoke-RestMethod -Uri $adresse -TimeoutSec 20
+    if (-not $profil) {
+        $octets = [Text.Encoding]::UTF8.GetBytes((@{ nom = "$nom"; email = $script:session.courriel; role = 'client'; actif = $true } | ConvertTo-Json))
+        Invoke-RestMethod -Method Put -Uri $adresse -Body $octets -ContentType 'application/json; charset=utf-8' -TimeoutSec 20 | Out-Null
+    }
+}
+
+function OuvrirSession($r) {
+    $script:session = @{ uid = $r.localId; jeton = $r.idToken; courriel = $r.email; fin = (Get-Date).AddMinutes(55); verifie = $false }
+}
+
+function Connecter($courriel, $motDePasse) {
+    try { OuvrirSession (ServiceCompte 'signInWithPassword' @{ email = $courriel; password = $motDePasse; returnSecureToken = $true }) }
+    catch { return (ErreurCompte "$($_.ErrorDetails.Message)") }
+    try { AssurerProfil '' } catch { }
+    $script:session.verifie = CourrielVerifie
+    ''
+}
+
+function CreerCompte($nom, $courriel, $motDePasse) {
+    try { OuvrirSession (ServiceCompte 'signUp' @{ email = $courriel; password = $motDePasse; returnSecureToken = $true }) }
+    catch { return (ErreurCompte "$($_.ErrorDetails.Message)") }
+    try { AssurerProfil $nom } catch { Message 'Le compte est créé, mais le profil n''a pas été enregistré. Reconnecte-toi plus tard.' }
+    if (EnvoyerVerification) { Message "Compte créé. Un courriel de vérification a été envoyé à $($script:session.courriel). Vérifie aussi les indésirables." }
+    else { Message 'Compte créé, mais le courriel de vérification n''est pas parti. Utilise « Renvoyer le courriel ».' }
+    ''
+}
+
+# Les mêmes renseignements que l'outil « C'est quoi mon ordi ? ».
+function InfosOrdi {
+    $s = Get-CimInstance Win32_ComputerSystem
+    $c = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'"
+    $pct = [int][math]::Floor(100 * $c.FreeSpace / $c.Size)
+    $infos = [ordered]@{
+        ordinateur = "$($s.Manufacturer) $($s.Model)"
+        windows    = (Get-CimInstance Win32_OperatingSystem).Caption
+        processeur = (Get-CimInstance Win32_Processor).Name -join ', '
+        memoire    = "$(Go $s.TotalPhysicalMemory) Go"
+        graphique  = (Get-CimInstance Win32_VideoController).Name -join ', '
+        disques    = (Get-PhysicalDisk | ForEach-Object { "$($_.FriendlyName) - $($_.MediaType) - $(Go $_.Size) Go" }) -join "`n"
+        lecteur    = "$(Go $c.FreeSpace) Go libres sur $(Go $c.Size) Go ($pct %)"
+        statut     = if ($pct -gt 10) { "C: OK - il reste plus de 10 % d'espace" } else { "C: ATTENTION - il reste 10 % d'espace ou moins" }
+    }
+    foreach ($k in @($infos.Keys)) {
+        $v = "$($infos[$k])"
+        if ($v.Length -gt 500) { $infos[$k] = $v.Substring(0, 500) }
+    }
+    $infos
+}
+
+# Toujours le même identifiant pour le même ordinateur : un nouvel envoi remplace l'ancien.
+function IdOrdi($texte) {
+    $h = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($texte))
+    'W' + (($h[0..5] | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+
+function EnvoyerOrdi($infos) {
+    $donnees = @{ date = @{ '.sv' = 'timestamp' } }
+    foreach ($k in $infos.Keys) { $donnees[$k] = $infos[$k] }
+    $id = IdOrdi (Get-CimInstance Win32_ComputerSystemProduct).UUID
+    $octets = [Text.Encoding]::UTF8.GetBytes(($donnees | ConvertTo-Json))
+    Invoke-RestMethod -Method Put -Uri "$base/dossier/$($script:session.uid)/ordis/$id.json?auth=$($script:session.jeton)" -Body $octets -ContentType 'application/json; charset=utf-8' -TimeoutSec 20 | Out-Null
+}
+
+function Champ($libelle, [switch]$Secret) {
+    Texte $libelle 10 '#B8C2F0'
+    $t = New-Object Windows.Forms.TextBox
+    $t.Width = 420
+    $t.Font = Police 12
+    $t.UseSystemPasswordChar = [bool]$Secret
+    $t.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 12)
+    $zone.Controls.Add($t)
+    $t
+}
+
+$script:inscription = $false
+$pageCompte = {
+    Titre 'Mon compte'
+    if ($script:session -and (Get-Date) -gt $script:session.fin) { $script:session = $null }
+    if (-not $script:session) {
+        Texte 'C''est le même compte que sur le site. Ton mot de passe est envoyé de façon chiffrée au service de connexion (Google Firebase) et n''est pas enregistré sur l''ordinateur.' 10 '#B8C2F0'
+        if ($script:inscription) {
+            Texte 'Créer un compte' 14 '#00E5FF' 'Bold'
+            $script:champNom = Champ 'Nom'
+            $script:champCourriel = Champ 'Courriel'
+            $script:champPasse = Champ 'Mot de passe (au moins 6 caractères)' -Secret
+            $script:champPasse2 = Champ 'Répète le mot de passe' -Secret
+            $script:accord = New-Object Windows.Forms.CheckBox
+            $script:accord.Text = 'J''accepte la politique de confidentialité.'
+            $script:accord.Font = Police 10
+            $script:accord.AutoSize = $true
+            $zone.Controls.Add($script:accord)
+            Bouton 'Lire la politique de confidentialité' { Ouvrir ($site + '#/confidentialite') }
+            Bouton 'Créer mon compte' {
+                $nom = $script:champNom.Text.Trim()
+                if (-not $nom -or -not $script:champCourriel.Text.Trim() -or -not $script:champPasse.Text) { Message 'Remplis toutes les cases.'; return }
+                if ($nom.Length -gt 100) { Message 'Le nom est trop long.'; return }
+                if ($script:champPasse.Text -cne $script:champPasse2.Text) { Message 'Les deux mots de passe sont différents.'; return }
+                if (-not $script:accord.Checked) { Message 'Coche la case pour accepter la politique de confidentialité.'; return }
+                $f.Cursor = 'WaitCursor'
+                $erreur = CreerCompte $nom $script:champCourriel.Text.Trim() $script:champPasse.Text
+                $f.Cursor = 'Default'
+                if ($erreur) { Message $erreur } else { $script:inscription = $false; Page $pageCompte }
+            }
+            Bouton 'J''ai déjà un compte' { $script:inscription = $false; Page $pageCompte }
+        } else {
+            $script:champCourriel = Champ 'Courriel'
+            $script:champPasse = Champ 'Mot de passe' -Secret
+            Bouton 'Me connecter' {
+                if (-not $script:champCourriel.Text.Trim() -or -not $script:champPasse.Text) { Message 'Entre ton courriel et ton mot de passe.'; return }
+                $f.Cursor = 'WaitCursor'
+                $erreur = Connecter $script:champCourriel.Text.Trim() $script:champPasse.Text
+                $f.Cursor = 'Default'
+                $script:champPasse.Text = ''
+                if ($erreur) { Message $erreur } else { Page $pageCompte }
+            }
+            Bouton 'Créer un compte' { $script:inscription = $true; Page $pageCompte }
+            Bouton 'Mot de passe oublié' {
+                $c = $script:champCourriel.Text.Trim()
+                if (-not $c) { Message 'Écris d''abord ton courriel dans la case.'; return }
+                try { ServiceCompte 'sendOobCode' @{ requestType = 'PASSWORD_RESET'; email = $c } | Out-Null; Message 'Si ce courriel a un compte, tu vas recevoir un lien. Vérifie aussi les indésirables.' }
+                catch { Message (ErreurCompte "$($_.ErrorDetails.Message)") }
+            }
+        }
+    } elseif (-not $script:session.verifie) {
+        Texte "Connecté : $($script:session.courriel)" 12 '#FFFFFF' 'Bold'
+        Texte 'Vérifie ton courriel : clique sur le lien que tu as reçu, puis reviens ici. Regarde aussi les indésirables.' 11 '#FFB020'
+        Bouton 'J''ai cliqué sur le lien' {
+            $script:session.verifie = CourrielVerifie
+            if ($script:session.verifie) { Page $pageCompte } else { Message 'Le courriel n''est pas encore vérifié.' }
+        }
+        Bouton 'Renvoyer le courriel' {
+            if (EnvoyerVerification) { Message 'Courriel envoyé.' } else { Message 'Pas envoyé. Attends quelques minutes et réessaie.' }
+        }
+        Bouton 'Me déconnecter' { $script:session = $null; Page $pageCompte }
+    } else {
+        Texte "Connecté : $($script:session.courriel)" 12 '#22C55E' 'Bold'
+        Bouton 'Voir mon profil' { Page $pageProfil }
+        $script:infos = InfosOrdi
+        Texte 'Voici ce qui sera ajouté à ton profil :' 11
+        foreach ($k in $script:infos.Keys) { Texte "$($script:infos[$k])" 9 '#B8C2F0' }
+        Bouton 'Ajouter cet ordinateur à mon profil' {
+            if ((Get-Date) -gt $script:session.fin) { Message 'La session est expirée. Reconnecte-toi.'; Page $pageCompte; return }
+            try {
+                EnvoyerOrdi $script:infos
+                Message 'Ajouté à ton profil. Tu le verras sur le site, dans la section de tes ordinateurs.'
+            } catch { Message 'Pas enregistré. Vérifie ta connexion Internet, puis reconnecte-toi.' }
+        }
+        Bouton 'Me déconnecter' { $script:session = $null; Page $pageCompte }
+    }
+}
+
+# ---------- Mon profil (lecture des renseignements enregistrés) ----------
+function Lire($chemin) {
+    Invoke-RestMethod -Uri "$base/$chemin.json?auth=$($script:session.jeton)" -TimeoutSec 20
+}
+# Les éléments d'une liste de la base, du plus récent au plus ancien.
+function Elements($o) {
+    if ($null -eq $o) { return }
+    $liste = @($o.PSObject.Properties | Sort-Object Name -Descending | ForEach-Object { $_.Value })
+    $liste
+}
+function Jour($ms) {
+    if ($ms) { [DateTimeOffset]::FromUnixTimeMilliseconds([long]$ms).LocalDateTime.ToString('yyyy-MM-dd') } else { '' }
+}
+function Joindre2($valeurs) { @($valeurs | Where-Object { "$_" }) -join '  -  ' }
+
+function Section($titre, $elements, $vide, $format) {
+    Texte $titre 14 '#00E5FF' 'Bold'
+    $liste = @($elements | Where-Object { $_ })
+    if ($liste.Count -eq 0) { Texte $vide 10 '#B8C2F0'; return }
+    foreach ($x in $liste) { Texte (& $format $x) 10 }
+}
+
+$pageProfil = {
+    Titre 'Mon profil'
+    if (-not $script:session -or (Get-Date) -gt $script:session.fin) {
+        $script:session = $null
+        Texte 'Connecte-toi pour voir ton profil.'
+        Bouton 'Me connecter' { Page $pageCompte }
+        return
+    }
+    Bouton 'Actualiser' { Page $pageProfil }
+    Bouton 'Modifier sur le site' { Ouvrir ($site + '#/connexion') }
+    $uid = $script:session.uid
+    try {
+        $moi = Lire "users/$uid"
+        $dossierClient = Lire "dossier/$uid"
+        $demandes = Lire "demandes/$uid"
+        $questions = Lire "questions/$uid"
+        $contenu = Lire 'contenu/serviceTech'
+        $credits = if ($contenu -eq $true) { Lire "credits/$uid" }
+    } catch { Texte 'Impossible de lire ton profil. Vérifie ta connexion Internet, puis reconnecte-toi.' 11 '#FFB020'; return }
+
+    Texte 'Mes informations' 14 '#00E5FF' 'Bold'
+    Texte "Nom : $($moi.nom)`nCourriel : $($script:session.courriel)`nTéléphone : $($moi.telephone)"
+
+    if ($contenu -eq $true) {
+        $solde = if ($credits.solde) { $credits.solde } else { 0 }
+        Section "Mes crédits : $solde" (Elements $credits.historique | Select-Object -First 10) 'Aucun mouvement.' { param($x) Joindre2 $x.date, $x.motif, $x.montant }
+    }
+    Section 'Mes ordinateurs' (Elements $dossierClient.ordis | Sort-Object { [long]$_.date } -Descending) 'Aucun ordinateur enregistré.' {
+        param($x) "$($x.ordinateur)  ($(Jour $x.date))`n$($x.statut)`nWindows : $($x.windows)`nProcesseur : $($x.processeur)`nMémoire : $($x.memoire)`nCarte graphique : $($x.graphique)`nDisques : $($x.disques)`nLecteur C : $($x.lecteur)"
+    }
+    Section 'Mes appareils' (Elements $dossierClient.appareils) 'Aucun appareil.' {
+        param($x)
+        $lignes = @((Joindre2 $x.nom, $x.modele))
+        if ($x.achat) { $lignes += "Achat : $($x.achat)" }
+        if ($x.garantie) { $lignes += "Fin de garantie : $($x.garantie)" }
+        if ($x.notes) { $lignes += "$($x.notes)" }
+        $lignes -join "`n"
+    }
+    Section 'Mes tests de vitesse (5 derniers)' (Elements $dossierClient.vitesse | Select-Object -First 5) 'Aucun test enregistré.' {
+        param($x) "$(Jour $x.date)  -  réception $($x.reception) Mbit/s, envoi $($x.envoi) Mbit/s, délai $($x.delai) ms`n$(Joindre2 $x.test, $x.appareil, $x.fournisseur)"
+    }
+    Section 'Mes demandes' (Elements $demandes) 'Aucune demande.' { param($x) "$(Joindre2 $x.date, $x.service, $x.statut)`n$($x.description)" }
+    Section 'Mes questions' (Elements $questions) 'Aucune question.' {
+        param($x)
+        $t = "$(Joindre2 $x.date, $x.statut)`n$($x.titre)"
+        if ($x.reponse) { $t += "`nRéponse : $($x.reponse)" }
+        $t
+    }
+    Section 'Mes rendez-vous' (Elements $dossierClient.rdv) 'Aucun rendez-vous.' { param($x) Joindre2 $x.jour, $x.plage, $x.type, $x.sujet, $x.statut }
+    $documents = Elements $dossierClient.documents | Where-Object { $contenu -eq $true -or $_.type -ne 'Facture' }
+    Section 'Mes documents' $documents 'Aucun document.' { param($x) Joindre2 $x.type, $x.titre, $x.montant, $x.statut }
+}
+
+# ---------- Apprendre ----------
+$lecons = [ordered]@{
+    'La touche Windows et le menu Démarrer' = "La touche avec le logo Windows ouvre le menu Démarrer.`n1. Appuie dessus.`n2. Écris le nom de ce que tu cherches.`n3. Appuie sur Entrée."
+    'Copier, couper et coller' = "1. Sélectionne le texte ou le fichier.`n2. Ctrl + C pour copier, ou Ctrl + X pour couper.`n3. Clique à l'endroit voulu.`n4. Ctrl + V pour coller.`nUne erreur ? Ctrl + Z annule."
+    'Trouver ses fichiers' = "Touche Windows + E ouvre l'Explorateur de fichiers.`nRegarde dans Téléchargements, Documents et Images.`nTu peux écrire un nom dans la case de recherche en haut à droite."
+    'Prendre une capture d''écran' = "1. Touche Windows + Maj + S.`n2. Dessine un rectangle autour de la zone voulue.`n3. Fais Ctrl + V dans un courriel ou un document."
+    'Se connecter au Wi-Fi' = "1. Clique sur l'icône réseau en bas à droite.`n2. Choisis ton réseau.`n3. Entre le mot de passe, souvent écrit sous le routeur."
+    'Installer et désinstaller un programme' = "Installer : télécharge-le seulement du site officiel ou du Microsoft Store.`nDésinstaller : Paramètres > Applications > Applications installées."
+    'Gestionnaire des tâches' = "Ctrl + Maj + Échap l'ouvre.`nSi un programme est figé, clique dessus puis sur « Fin de tâche ».`nTon travail non enregistré dans ce programme sera perdu."
+    'Sauvegarder ses photos et documents' = "1. Branche un disque externe.`n2. Copie tes dossiers Documents et Images dessus.`n3. Refais-le régulièrement.`nGarde une deuxième copie ailleurs, par exemple en ligne."
+    'Reconnaître une arnaque' = "Une fenêtre qui affiche un numéro à appeler est une arnaque.`nNe donne jamais l'accès à ton ordinateur à un inconnu qui t'appelle.`nDans le doute, ferme tout et demande de l'aide."
+}
+$pageApprendre = {
+    Titre 'Apprendre Windows (débutant)'
+    foreach ($nom in $lecons.Keys) {
+        Bouton $nom {
+            $script:lecon = $this.Text
+            Page {
+                Titre $script:lecon
+                Texte $lecons[$script:lecon] 13
+                Bouton 'Retour aux leçons' { Page $pageApprendre }
+            }
+        }
+    }
+}
+
+Bouton 'Bilan de santé' { Page $pageBilan } $menu 196
+Bouton 'Analyser' { Page $pageScan } $menu 196
+Bouton 'Mises à jour' { Page $pageMaj } $menu 196
+Bouton 'Pilotes' { Page $pagePilotes } $menu 196
+Bouton 'Réparer et nettoyer' { Page $pageEntretien } $menu 196
+Bouton 'Apprendre Windows' { Page $pageApprendre } $menu 196
+Bouton 'Logiciels' { Page $pageLogiciels } $menu 196
+Bouton 'Mon compte' { Page $pageCompte } $menu 196
+Bouton 'Site RépareToi' { Ouvrir $site } $menu 196
+
+$numero = New-Object Windows.Forms.Label
+$numero.Text = $version
+$numero.Font = Police 9
+$numero.ForeColor = Couleur '#B8C2F0'
+$numero.TextAlign = 'MiddleCenter'
+$numero.Size = New-Object Drawing.Size(196, 30)
+$menu.Controls.Add($numero)
+
+$verifier = New-Object Windows.Forms.LinkLabel
+$verifier.Text = 'Vérifier les mises à jour'
+$verifier.LinkColor = Couleur '#00E5FF'
+$verifier.TextAlign = 'MiddleCenter'
+$verifier.Size = New-Object Drawing.Size(196, 26)
+$verifier.Add_LinkClicked({ ChercherMaj })
+$menu.Controls.Add($verifier)
+
+$f.Add_Shown({ ChercherMaj -Silencieux })
+
+foreach ($c in $menu.Controls) { if ($c -is [Windows.Forms.Button]) { $c.Height = 36 } }
+Page $pageBilan
+[void]$f.ShowDialog()
