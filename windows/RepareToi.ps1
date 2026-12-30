@@ -8,7 +8,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 14
+$build = 15
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -148,8 +148,8 @@ function AfficherMaj($nouveau) {
         $verifier.LinkColor = Couleur '#FFB020'
         $verifier.Font = Police 10 'Bold'
     } else {
-        $verifier.Text = 'Vérifier les mises à jour'
-        $verifier.LinkColor = Couleur '#00E5FF'
+        $verifier.Text = 'Logiciel à jour ✔'
+        $verifier.LinkColor = Couleur '#22C55E'
         $verifier.Font = Police 9
     }
 }
@@ -162,6 +162,9 @@ function ChercherMaj([switch]$Silencieux, [switch]$Discret) {
         $maj = Invoke-RestMethod -Uri "$urlMaj/maj.json?t=$([DateTime]::Now.Ticks)" -TimeoutSec 6
         $nouveau = [int]$maj.build
     } catch {
+        $verifier.Text = 'Mise à jour non vérifiée'
+        $verifier.LinkColor = Couleur '#B8C2F0'
+        $verifier.Font = Police 9
         if (-not $Silencieux -and -not $Discret) { Message 'Impossible de vérifier les mises à jour. Vérifie ta connexion Internet.' }
         return
     }
