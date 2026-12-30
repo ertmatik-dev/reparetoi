@@ -8,7 +8,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 19
+$build = 20
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -120,6 +120,7 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
 # ---------- Nouveautés ----------
 # Une ligne par version, la plus récente en haut. À compléter à chaque mise à jour.
 $nouveautes = @(
+    @(20, 'Mon compte : option « Rester connecté » après la fermeture du logiciel.'),
     @(19, 'Correction : fermeture et réouverture après une mise à jour.'),
     @(18, 'Bilan de santé : analyse des logiciels, de la mémoire et du processeur.'),
     @(17, 'Pilotes : installation directe des outils officiels de Dell, Lenovo et Intel.'),
@@ -520,7 +521,7 @@ $pageBilan = {
     Texte 'Version de Windows' 14 '#00E5FF' 'Bold'
     try { SectionWindows } catch { Texte 'Version de Windows : impossible à lire.' }
     Bouton 'C''est quoi mon ordi ? (détails et envoi au compte)' {
-        $suite = if ($script:session -and (Get-Date) -le $script:session.fin) { ' -Connecte' } else { '' }
+        $suite = if (SessionValide) { ' -Connecte' } else { '' }
         Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$dossier\MonOrdi.ps1`"$suite"
     }
     Bouton 'Scanner les logiciels et la performance' { Page $pagePerf }
@@ -885,7 +886,49 @@ $pageLogiciels = {
 # ---------- Mon compte ----------
 $base = 'https://reparetoi-50576-default-rtdb.firebaseio.com'
 $cleWeb = 'AIzaSyDBvOIl6iKlwwSz3bHej1-3K4vKfIOE1Lw'   # clé publique du site, la même que sur le Web
-$script:session = $null   # gardée en mémoire seulement, rien n'est écrit sur l'ordinateur
+$script:session = $null
+$script:rester = $true    # « Rester connecté sur cet ordinateur »
+# Le mot de passe n'est jamais enregistré. Seul un jeton de connexion est gardé, chiffré par Windows pour l'utilisateur de cette session.
+$fichierSession = Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RepareToi') 'session.dat'
+
+function GarderSession($jetonDurable) {
+    try {
+        [void](New-Item -ItemType Directory -Path (Split-Path $fichierSession) -Force)
+        ConvertTo-SecureString $jetonDurable -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath $fichierSession
+    } catch { }
+}
+function LireSessionGardee {
+    if (-not (Test-Path -LiteralPath $fichierSession)) { return '' }
+    try {
+        $secret = (Get-Content -LiteralPath $fichierSession -Raw).Trim() | ConvertTo-SecureString
+        (New-Object Net.NetworkCredential('', $secret)).Password
+    } catch { '' }
+}
+function OublierSession { Remove-Item -LiteralPath $fichierSession -Force -ErrorAction SilentlyContinue }
+
+function Deconnecter { $script:session = $null; OublierSession }
+
+# Vrai si on est connecté ; renouvelle la connexion au besoin avec le jeton gardé.
+function SessionValide {
+    if ($script:session -and (Get-Date) -le $script:session.fin) { return $true }
+    $durable = if ($script:session) { $script:session.durable } else { LireSessionGardee }
+    $garde = Test-Path -LiteralPath $fichierSession
+    $script:session = $null
+    if (-not $durable) { return $false }
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $r = Invoke-RestMethod -Method Post -Uri "https://securetoken.googleapis.com/v1/token?key=$cleWeb" -Body "grant_type=refresh_token&refresh_token=$([uri]::EscapeDataString($durable))" -ContentType 'application/x-www-form-urlencoded' -TimeoutSec 15
+        $moi = (ServiceCompte 'lookup' @{ idToken = $r.id_token }).users[0]
+        $script:session = @{ uid = $r.user_id; jeton = $r.id_token; durable = $r.refresh_token; courriel = $moi.email; fin = (Get-Date).AddMinutes(55); verifie = [bool]$moi.emailVerified }
+        if ($garde) { GarderSession $r.refresh_token }
+        return $true
+    } catch {
+        # Jeton refusé (mot de passe changé, compte désactivé) : on l'efface. Sans Internet, on le garde.
+        if ("$($_.ErrorDetails.Message)" -match 'TOKEN_EXPIRED|INVALID_REFRESH_TOKEN|USER_DISABLED|USER_NOT_FOUND') { OublierSession }
+        return $false
+    }
+}
+
 
 # Appel au service de connexion (le même que le site).
 function ServiceCompte($action, $corps) {
@@ -923,7 +966,8 @@ function AssurerProfil($nom) {
 }
 
 function OuvrirSession($r) {
-    $script:session = @{ uid = $r.localId; jeton = $r.idToken; courriel = $r.email; fin = (Get-Date).AddMinutes(55); verifie = $false }
+    $script:session = @{ uid = $r.localId; jeton = $r.idToken; durable = $r.refreshToken; courriel = $r.email; fin = (Get-Date).AddMinutes(55); verifie = $false }
+    if ($script:rester) { GarderSession $r.refreshToken } else { OublierSession }
 }
 
 function Connecter($courriel, $motDePasse) {
@@ -990,11 +1034,20 @@ function Champ($libelle, [switch]$Secret) {
     $t
 }
 
+function CaseRester {
+    $c = New-Object Windows.Forms.CheckBox
+    $c.Text = 'Rester connecté (décoche sur un ordinateur partagé)'
+    $c.Font = Police 10
+    $c.AutoSize = $true
+    $c.Checked = $script:rester
+    $c.Add_CheckedChanged({ $script:rester = $this.Checked })
+    $zone.Controls.Add($c)
+}
+
 $script:inscription = $false
 $pageCompte = {
     Titre 'Mon compte'
-    if ($script:session -and (Get-Date) -gt $script:session.fin) { $script:session = $null }
-    if (-not $script:session) {
+    if (-not (SessionValide)) {
         Texte 'C''est le même compte que sur le site. Ton mot de passe est envoyé de façon chiffrée au service de connexion (Google Firebase) et n''est pas enregistré sur l''ordinateur.' 10 '#B8C2F0'
         if ($script:inscription) {
             Texte 'Créer un compte' 14 '#00E5FF' 'Bold'
@@ -1008,6 +1061,7 @@ $pageCompte = {
             $script:accord.AutoSize = $true
             $zone.Controls.Add($script:accord)
             Bouton 'Lire la politique de confidentialité' { Ouvrir ($site + '#/confidentialite') }
+            CaseRester
             Bouton 'Créer mon compte' {
                 $nom = $script:champNom.Text.Trim()
                 if (-not $nom -or -not $script:champCourriel.Text.Trim() -or -not $script:champPasse.Text) { Message 'Remplis toutes les cases.'; return }
@@ -1023,6 +1077,7 @@ $pageCompte = {
         } else {
             $script:champCourriel = Champ 'Courriel'
             $script:champPasse = Champ 'Mot de passe' -Secret
+            CaseRester
             Bouton 'Me connecter' {
                 if (-not $script:champCourriel.Text.Trim() -or -not $script:champPasse.Text) { Message 'Entre ton courriel et ton mot de passe.'; return }
                 $f.Cursor = 'WaitCursor'
@@ -1049,7 +1104,7 @@ $pageCompte = {
         Bouton 'Renvoyer le courriel' {
             if (EnvoyerVerification) { Message 'Courriel envoyé.' } else { Message 'Pas envoyé. Attends quelques minutes et réessaie.' }
         }
-        Bouton 'Me déconnecter' { $script:session = $null; Page $pageCompte }
+        Bouton 'Me déconnecter' { Deconnecter; Page $pageCompte }
     } else {
         Texte "Connecté : $($script:session.courriel)" 12 '#22C55E' 'Bold'
         Bouton 'Voir mon profil' { Page $pageProfil }
@@ -1057,13 +1112,13 @@ $pageCompte = {
         Texte 'Voici ce qui sera ajouté à ton profil :' 11
         foreach ($k in $script:infos.Keys) { Texte "$($script:infos[$k])" 9 '#B8C2F0' }
         Bouton 'Ajouter cet ordinateur à mon profil' {
-            if ((Get-Date) -gt $script:session.fin) { Message 'La session est expirée. Reconnecte-toi.'; Page $pageCompte; return }
+            if (-not (SessionValide)) { Message 'La session est expirée. Reconnecte-toi.'; Page $pageCompte; return }
             try {
                 EnvoyerOrdi $script:infos
                 Message 'Ajouté à ton profil. Tu le verras sur le site, dans la section de tes ordinateurs.'
             } catch { Message 'Pas enregistré. Vérifie ta connexion Internet, puis reconnecte-toi.' }
         }
-        Bouton 'Me déconnecter' { $script:session = $null; Page $pageCompte }
+        Bouton 'Me déconnecter' { Deconnecter; Page $pageCompte }
     }
 }
 
@@ -1091,8 +1146,7 @@ function Section($titre, $elements, $vide, $format) {
 
 $pageProfil = {
     Titre 'Mon profil'
-    if (-not $script:session -or (Get-Date) -gt $script:session.fin) {
-        $script:session = $null
+    if (-not (SessionValide)) {
         Texte 'Connecte-toi pour voir ton profil.'
         Bouton 'Me connecter' { Page $pageCompte }
         return
