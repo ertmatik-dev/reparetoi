@@ -8,7 +8,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 12
+$build = 13
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -327,8 +327,33 @@ $pageScan = {
 }
 
 # ---------- Mises à jour ----------
+# Alimentation : sur le secteur ou sur la batterie.
+function EtatAlimentation($p) {
+    $pct = if ($p.BatteryLifePercent -ge 0 -and $p.BatteryLifePercent -le 1) { " ($([int](100 * $p.BatteryLifePercent)) %)" } else { '' }
+    if ("$($p.BatteryChargeStatus)" -match 'NoSystemBattery') { return @{ texte = 'Alimentation : branché (aucune batterie détectée).'; couleur = '#22C55E' } }
+    switch ("$($p.PowerLineStatus)") {
+        'Online'  { @{ texte = "Alimentation : branché au courant$pct."; couleur = '#22C55E' } }
+        'Offline' { @{ texte = "Alimentation : sur la batterie$pct. Branche l'ordinateur avant de faire les mises à jour."; couleur = '#FFB020' } }
+        default   { @{ texte = 'Alimentation : impossible à déterminer.'; couleur = '#B8C2F0' } }
+    }
+}
+function RafraichirAlimentation {
+    if (-not $script:pile -or -not $script:pile.Parent) { return }
+    $etatPile = EtatAlimentation ([Windows.Forms.SystemInformation]::PowerStatus)
+    $script:pile.Text = $etatPile.texte
+    $script:pile.ForeColor = Couleur $etatPile.couleur
+}
+# L'indicateur suit le branchement ou le débranchement pendant qu'on regarde la page.
+$minuteriePile = New-Object Windows.Forms.Timer
+$minuteriePile.Interval = 3000
+$minuteriePile.Add_Tick({ RafraichirAlimentation })
+$minuteriePile.Start()
+
 $pageMaj = {
     Titre 'Mises à jour'
+    Texte 'Alimentation : vérification...' 12 '#B8C2F0' 'Bold'
+    $script:pile = $zone.Controls[$zone.Controls.Count - 1]
+    RafraichirAlimentation
     Texte 'Branche ton ordinateur portable et enregistre ton travail avant de commencer.' 10 '#B8C2F0'
     Bouton 'Ouvrir Windows Update' { Ouvrir 'ms-settings:windowsupdate' }
     Bouton 'Voir les programmes à mettre à jour' {
