@@ -8,7 +8,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 13
+$build = 14
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -270,6 +270,72 @@ function Etat($ok, $t) {
     if ($ok) { Texte "OK  -  $t" 11 '#22C55E' } else { Texte "À VÉRIFIER  -  $t" 11 '#FFB020' 'Bold' }
 }
 
+# ---------- Version de Windows et compatibilité avec Windows 11 ----------
+# Chaque critère vaut $true, $false, ou $null quand on ne peut pas le savoir.
+function CriteresWindows11 {
+    $c = [ordered]@{}
+    try { $c['Processeur 64 bits'] = (@(Get-CimInstance Win32_Processor)[0].AddressWidth -eq 64) } catch { $c['Processeur 64 bits'] = $null }
+    try { $c['Mémoire de 4 Go ou plus'] = ((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory -ge 3.5GB) } catch { $c['Mémoire de 4 Go ou plus'] = $null }
+    try { $c['Disque de 64 Go ou plus'] = ((Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'").Size -ge 60GB) } catch { $c['Disque de 64 Go ou plus'] = $null }
+    $c['Démarrage UEFI avec Secure Boot possible'] = [bool](Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State')
+    try {
+        $tpm = @(Get-PnpDevice -Class SecurityDevices -PresentOnly -ErrorAction Stop | Where-Object { $_.FriendlyName -match 'Trusted Platform Module|TPM|plateforme sécurisée' })
+        $c['Puce de sécurité TPM 2.0'] = [bool]($tpm | Where-Object { $_.FriendlyName -match '2\.0' })
+    } catch { $c['Puce de sécurité TPM 2.0'] = $null }
+    $c
+}
+
+# Ce que Windows a lui-même conclu, s'il a fait sa vérification.
+function AvisDeWindows {
+    $racine = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\TargetVersionUpgradeExperienceIndicators'
+    $avis = @(Get-ChildItem $racine -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^(CO|NI|GE)' } |
+        ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.UpgEx } | Sort-Object PSChildName)
+    if ($avis.Count) { "$($avis[-1].UpgEx)" } else { '' }
+}
+
+function VerdictWindows11($criteres, $avis) {
+    $manque = @($criteres.Keys | Where-Object { $criteres[$_] -eq $false })
+    $inconnu = @($criteres.Keys | Where-Object { $null -eq $criteres[$_] })
+    if ($manque.Count) { return 'non' }
+    if ($avis -eq 'Red') { return 'refus' }
+    if ($avis -eq 'Green' -and -not $inconnu.Count) { return 'oui' }
+    'probable'
+}
+
+function SectionWindows {
+    $os = Get-CimInstance Win32_OperatingSystem
+    $numero = [int]$os.BuildNumber
+    $edition = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue)
+    $nomVersion = if ($edition.DisplayVersion) { $edition.DisplayVersion } else { $edition.ReleaseId }
+    $description = "$($os.Caption), version $nomVersion (build $numero)"
+    if ($numero -ge 22000) {
+        Etat $true $description
+        Texte 'Tu as Windows 11. Garde-le à jour avec Windows Update.' 10 '#B8C2F0'
+        Bouton 'Vérifier les mises à jour de Windows' { Ouvrir 'ms-settings:windowsupdate' }
+        return
+    }
+    Etat $false $description
+    if ($numero -lt 10240) {
+        Texte 'Cette version de Windows n''est plus protégée. Demande de l''aide pour passer à une version récente.' 11 '#FFB020'
+        return
+    }
+    Texte 'Le soutien normal de Windows 10 a pris fin le 14 octobre 2025. Les mises à jour de sécurité prolongées (ESU), à activer dans Windows Update, vont jusqu''au 12 octobre 2027.' 10 '#B8C2F0'
+    $criteres = CriteresWindows11
+    foreach ($k in $criteres.Keys) {
+        $marque = if ($null -eq $criteres[$k]) { 'Inconnu' } elseif ($criteres[$k]) { 'Oui' } else { 'Non' }
+        Texte "   $k : $marque" 10
+    }
+    switch (VerdictWindows11 $criteres (AvisDeWindows)) {
+        'oui'      { Texte 'Recommandation : ton ordinateur est compatible. Passe à Windows 11.' 12 '#22C55E' 'Bold' }
+        'probable' { Texte 'Ton ordinateur semble compatible avec Windows 11. Confirme avec l''application officielle avant de continuer : le modèle du processeur compte aussi.' 12 '#22C55E' 'Bold' }
+        'refus'    { Texte 'Windows indique que cet ordinateur n''est pas compatible (souvent à cause du processeur). Garde Windows 10 avec les mises à jour ESU, ou prévois un remplacement.' 12 '#FFB020' 'Bold' }
+        'non'      { Texte 'Pas compatible pour le moment. Le TPM ou Secure Boot sont parfois seulement désactivés dans le BIOS : demande de l''aide avant d''y toucher.' 12 '#FFB020' 'Bold' }
+    }
+    Texte 'Avant de changer de version, sauvegarde tes photos et documents.' 10 '#FFB020'
+    Bouton 'Application officielle « Contrôle d''intégrité du PC »' { Ouvrir 'https://aka.ms/GetPCHealthCheckApp' }
+    Bouton 'Ouvrir Windows Update' { Ouvrir 'ms-settings:windowsupdate' }
+}
+
 # ---------- Bilan de santé (lecture seulement) ----------
 $pageBilan = {
     Titre 'Bilan de santé'
@@ -296,8 +362,9 @@ $pageBilan = {
         $os = Get-CimInstance Win32_OperatingSystem
         $jours = [int]((Get-Date) - $os.LastBootUpTime).TotalDays
         Etat ($jours -lt 7) "Dernier redémarrage complet : il y a $jours jour(s)"
-        Etat ([int]$os.BuildNumber -ge 22000) "$($os.Caption)"
-    } catch { Texte 'Version de Windows : impossible à lire.' }
+    } catch { Texte 'Dernier redémarrage : impossible à lire.' }
+    Texte 'Version de Windows' 14 '#00E5FF' 'Bold'
+    try { SectionWindows } catch { Texte 'Version de Windows : impossible à lire.' }
     Bouton 'C''est quoi mon ordi ? (détails et envoi au compte)' {
         $suite = if ($script:session -and (Get-Date) -le $script:session.fin) { ' -Connecte' } else { '' }
         Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$dossier\MonOrdi.ps1`"$suite"
