@@ -1,5 +1,15 @@
-﻿Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+﻿# -Tray : démarre sans fenêtre, près de l'horloge (démarrage avec Windows).
+param([switch]$Tray)
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
+
+# Un seul RépareToi à la fois : un deuxième lancement réveille le premier.
+$script:reveil = $null
+try {
+    $premier = $false
+    $script:reveil = New-Object Threading.EventWaitHandle($false, [Threading.EventResetMode]::AutoReset, 'Local\RSL.RepareToi.Ouvrir', [ref]$premier)
+    if (-not $premier) { if (-not $Tray) { [void]$script:reveil.Set() }; exit }
+} catch { }
 
 # Identité propre dans la barre des tâches (sinon Windows l'associe à PowerShell).
 try {
@@ -8,7 +18,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 20
+$build = 21
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -120,6 +130,7 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
 # ---------- Nouveautés ----------
 # Une ligne par version, la plus récente en haut. À compléter à chaque mise à jour.
 $nouveautes = @(
+    @(21, 'RépareToi peut rester près de l''horloge et t''avertir des mises à jour et des nouvelles.'),
     @(20, 'Mon compte : option « Rester connecté » après la fermeture du logiciel.'),
     @(19, 'Correction : fermeture et réouverture après une mise à jour.'),
     @(18, 'Bilan de santé : analyse des logiciels, de la mémoire et du processeur.'),
@@ -215,6 +226,7 @@ function ChercherMaj([switch]$Silencieux, [switch]$Discret) {
         if (-not $Silencieux -and -not $Discret) { Message 'Impossible de vérifier les mises à jour. Vérifie ta connexion Internet.' }
         return
     }
+    $script:versionOfferte = $nouveau
     AfficherMaj $nouveau
     if ($Discret) { return }
     if ($nouveau -le $build) {
@@ -229,6 +241,7 @@ function ChercherMaj([switch]$Silencieux, [switch]$Discret) {
 
 # Ouvre la nouvelle version, puis ferme complètement celle-ci.
 function Redemarrer {
+    if ($script:reveil) { $script:reveil.Dispose(); $script:reveil = $null }
     $exe = Join-Path $dossier 'RepareToi.exe'
     try {
         if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe -ErrorAction Stop }
@@ -236,6 +249,7 @@ function Redemarrer {
     } catch {
         Message "La mise à jour est installée, mais RépareToi n'a pas pu se rouvrir. Il va se fermer : ouvre-le avec le raccourci."
     }
+    if ($script:icone) { $script:icone.Visible = $false }
     $f.Hide()
     [Environment]::Exit(0)
 }
@@ -1249,22 +1263,137 @@ $verifier.Size = New-Object Drawing.Size(196, 26)
 $verifier.Add_LinkClicked({ ChercherMaj })
 $menu.Controls.Add($verifier)
 
-# Nouvelle vérification toutes les 30 minutes tant que le programme reste ouvert.
+
+# ---------- Près de l'horloge : RépareToi reste ouvert et avertit ----------
+$dossierDonnees = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RepareToi'
+$fichierNouvelle = Join-Path $dossierDonnees 'derniere-nouvelle.txt'
+$cleDemarrage = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$exeInstalle = Join-Path $dossier 'RepareToi.exe'
+$script:quitter = $false
+$script:sujet = ''
+$script:nouvelle = ''
+$script:majSignalee = 0
+$script:avisCache = $false
+
+function MontrerFenetre {
+    $f.Show()
+    if ($f.WindowState -eq 'Minimized') { $f.WindowState = 'Normal' }
+    $f.Activate()
+}
+
+function Avertir($sujet, $titre, $texte) {
+    $script:sujet = $sujet
+    $script:icone.ShowBalloonTip(10000, $titre, $texte, [Windows.Forms.ToolTipIcon]::Info)
+}
+
+# La nouvelle affichée en bannière sur le site, si elle n'a pas encore été signalée.
+function NouvelleInedite {
+    try {
+        $a = Invoke-RestMethod -Uri "$base/annonce.json" -TimeoutSec 6
+        $texte = "$($a.texte)".Trim()
+    } catch { return '' }
+    if (-not $texte) { return '' }
+    $vue = ''
+    if (Test-Path -LiteralPath $fichierNouvelle) { $vue = "$(Get-Content -LiteralPath $fichierNouvelle -Raw -Encoding UTF8)".Trim() }
+    if ($texte -ceq $vue) { return '' }
+    try {
+        [void](New-Item -ItemType Directory -Path $dossierDonnees -Force)
+        Set-Content -LiteralPath $fichierNouvelle -Value $texte -Encoding UTF8
+    } catch { }
+    $texte
+}
+
+function Veiller {
+    ChercherMaj -Discret
+    $texte = NouvelleInedite
+    if ($texte) {
+        $script:nouvelle = $texte
+        $court = if ($texte.Length -gt 200) { $texte.Substring(0, 197) + '...' } else { $texte }
+        Avertir 'nouvelle' 'RépareToi : nouvelle information' $court
+    }
+    if ($script:versionOfferte -gt $build -and $script:versionOfferte -ne $script:majSignalee) {
+        $script:majSignalee = $script:versionOfferte
+        Avertir 'maj' 'RépareToi : mise à jour disponible' 'Clique ici pour l''installer.'
+    }
+}
+
+$script:icone = New-Object Windows.Forms.NotifyIcon
+$script:icone.Text = 'RépareToi'
+$script:icone.Icon = if ($f.Icon) { $f.Icon } else { [Drawing.SystemIcons]::Application }
+$script:icone.Visible = $true
+$menuTray = New-Object Windows.Forms.ContextMenuStrip
+$itemOuvrir = $menuTray.Items.Add('Ouvrir RépareToi')
+$itemOuvrir.Add_Click({ MontrerFenetre })
+$majTray = $menuTray.Items.Add('Vérifier les mises à jour')
+$majTray.Add_Click({ MontrerFenetre; ChercherMaj })
+if (Test-Path -LiteralPath $exeInstalle) {
+    $demarrage = New-Object Windows.Forms.ToolStripMenuItem('Démarrer avec Windows')
+    $demarrage.Checked = [bool](Get-ItemProperty $cleDemarrage -Name RepareToi -ErrorAction SilentlyContinue)
+    $demarrage.Add_Click({
+        try {
+            if ($this.Checked) { Remove-ItemProperty $cleDemarrage -Name RepareToi -ErrorAction Stop }
+            else { Set-ItemProperty $cleDemarrage -Name RepareToi -Value "`"$exeInstalle`" /tray" -ErrorAction Stop }
+            $this.Checked = -not $this.Checked
+        } catch { Message 'Impossible de changer ce réglage.' }
+    })
+    [void]$menuTray.Items.Add($demarrage)
+}
+$itemQuitter = $menuTray.Items.Add('Quitter')
+$itemQuitter.Add_Click({ $script:quitter = $true; $f.Close() })
+$script:icone.ContextMenuStrip = $menuTray
+$script:icone.Add_DoubleClick({ MontrerFenetre })
+$script:icone.Add_BalloonTipClicked({
+    MontrerFenetre
+    if ($script:sujet -eq 'maj') { ChercherMaj }
+    elseif ($script:sujet -eq 'nouvelle') { Message $script:nouvelle }
+})
+
+# Le X ne ferme pas : la fenêtre va près de l'horloge.
+$f.Add_FormClosing({
+    param($emetteur, $e)
+    if (-not $script:quitter -and "$($e.CloseReason)" -eq 'UserClosing') {
+        $e.Cancel = $true
+        $f.Hide()
+        if (-not $script:avisCache) {
+            $script:avisCache = $true
+            Avertir '' 'RépareToi reste ouvert' 'Il est près de l''horloge. Clic droit sur l''icône puis « Quitter » pour le fermer.'
+        }
+    }
+})
+
+# Nouvelle vérification toutes les 30 minutes, même quand la fenêtre est cachée.
 $veille = New-Object Windows.Forms.Timer
 $veille.Interval = 30 * 60 * 1000
-$veille.Add_Tick({ ChercherMaj -Discret })
+$veille.Add_Tick({ Veiller })
 $veille.Start()
+
+$ecoute = New-Object Windows.Forms.Timer
+$ecoute.Interval = 1000
+$ecoute.Add_Tick({ if ($script:reveil -and $script:reveil.WaitOne(0)) { MontrerFenetre } })
+$ecoute.Start()
+
+if ($Tray) { $f.Opacity = 0 }
 
 # Force l'affichage : un lancement discret peut sinon garder la fenêtre cachée.
 $f.Add_Shown({
+    if ($Tray) {
+        $f.Hide()
+        $f.Opacity = 1
+        Veiller
+        return
+    }
     try {
         Add-Type -Namespace RT -Name Fenetre -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
         [void][RT.Fenetre]::ShowWindow($f.Handle, 5)
         [void][RT.Fenetre]::SetForegroundWindow($f.Handle)
     } catch { }
     ChercherMaj -Silencieux
+    $texte = NouvelleInedite
+    if ($texte) { $script:nouvelle = $texte; Avertir 'nouvelle' 'RépareToi : nouvelle information' $texte }
 })
 
 foreach ($c in $menu.Controls) { if ($c -is [Windows.Forms.Button]) { $c.Height = 36 } }
 Page $pageBilan
-[void]$f.ShowDialog()
+[Windows.Forms.Application]::Run($f)
+$script:icone.Visible = $false
+$script:icone.Dispose()
