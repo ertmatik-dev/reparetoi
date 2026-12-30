@@ -8,7 +8,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 10
+$build = 11
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -141,16 +141,32 @@ function InstallerMaj($maj) {
     } finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-function ChercherMaj([switch]$Silencieux) {
+# Change le lien du menu selon qu'une version plus récente existe ou non.
+function AfficherMaj($nouveau) {
+    if ($nouveau -gt $build) {
+        $verifier.Text = 'Mise à jour disponible'
+        $verifier.LinkColor = Couleur '#FFB020'
+        $verifier.Font = Police 10 'Bold'
+    } else {
+        $verifier.Text = 'Vérifier les mises à jour'
+        $verifier.LinkColor = Couleur '#00E5FF'
+        $verifier.Font = Police 9
+    }
+}
+
+# -Discret : regarde seulement et change le lien, sans ouvrir de message.
+function ChercherMaj([switch]$Silencieux, [switch]$Discret) {
     try {
         $ProgressPreference = 'SilentlyContinue'
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $maj = Invoke-RestMethod -Uri "$urlMaj/maj.json?t=$([DateTime]::Now.Ticks)" -TimeoutSec 6
         $nouveau = [int]$maj.build
     } catch {
-        if (-not $Silencieux) { Message 'Impossible de vérifier les mises à jour. Vérifie ta connexion Internet.' }
+        if (-not $Silencieux -and -not $Discret) { Message 'Impossible de vérifier les mises à jour. Vérifie ta connexion Internet.' }
         return
     }
+    AfficherMaj $nouveau
+    if ($Discret) { return }
     if ($nouveau -le $build) {
         if (-not $Silencieux) { Message "Tu as déjà la dernière version ($version)." }
         return
@@ -899,6 +915,12 @@ $verifier.TextAlign = 'MiddleCenter'
 $verifier.Size = New-Object Drawing.Size(196, 26)
 $verifier.Add_LinkClicked({ ChercherMaj })
 $menu.Controls.Add($verifier)
+
+# Nouvelle vérification toutes les 30 minutes tant que le programme reste ouvert.
+$veille = New-Object Windows.Forms.Timer
+$veille.Interval = 30 * 60 * 1000
+$veille.Add_Tick({ ChercherMaj -Discret })
+$veille.Start()
 
 # Force l'affichage : un lancement discret peut sinon garder la fenêtre cachée.
 $f.Add_Shown({
