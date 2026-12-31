@@ -75,6 +75,7 @@ final adresses = <String, Widget Function()>{
   '/mon-ordi': () => const MonOrdi(),
   '/cartouche': () => const Cartouche(),
   '/logiciels': () => const Logiciels(),
+  '/logiciel': () => const LogicielRepareToi(),
   '/trucs-astuces': () => const Astuces(),
   '/routeur': () => const Routeur(),
   '/formation': () => const Formation(),
@@ -9546,6 +9547,8 @@ class TuilesAccueil extends StatelessWidget {
   Widget build(BuildContext context) => SelonMembre((membre) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            const CarteLogiciel(),
+            const SizedBox(height: 12),
             grille([
               const Tuile('J’ai un problème', Icons.build),
               const Tuile('Outils', Icons.handyman),
@@ -9574,6 +9577,80 @@ class TuilesAccueil extends StatelessWidget {
               ),
             ],
           ]));
+}
+
+// ---------- Le logiciel RépareToi à télécharger ----------
+// Le fichier est mis à jour sur GitHub à chaque nouvelle version du logiciel.
+const lienInstallateur =
+    'https://github.com/ertmatik-dev/reparetoi/raw/main/windows/Installer-RepareToi.exe';
+
+class CarteLogiciel extends StatelessWidget {
+  const CarteLogiciel({super.key});
+  @override
+  Widget build(BuildContext context) => Card(
+        child: ListTile(
+          leading: const Icon(Icons.download_for_offline, size: 36),
+          title: const Text('Télécharger le logiciel RépareToi',
+              style: TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: const Text('Gratuit, pour Windows 10 et 11 (version bêta)'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => aller(context, const LogicielRepareToi()),
+        ),
+      );
+}
+
+class LogicielRepareToi extends StatelessWidget {
+  const LogicielRepareToi({super.key});
+
+  Widget titre(String texte) => Padding(
+        padding: const EdgeInsets.only(top: 18, bottom: 6),
+        child: Text(texte,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final windows = defaultTargetPlatform == TargetPlatform.windows;
+    final mac = defaultTargetPlatform == TargetPlatform.macOS;
+    final linux = defaultTargetPlatform == TargetPlatform.linux;
+    return Page('Logiciel RépareToi', [
+      const Text(
+          'Vérifie la santé de ton ordinateur, trouve des pilotes, consulte les solutions et garde le contact avec RépareToi.',
+          textAlign: TextAlign.center),
+      const SizedBox(height: 14),
+      if (!windows)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(mac
+                ? 'Le logiciel est offert pour Windows seulement. Sur Mac, installe le site comme une application : dans Chrome ou Edge, clique sur l’icône d’installation dans la barre d’adresse ; dans Safari, menu Fichier, puis « Ajouter au Dock ».'
+                : linux
+                    ? 'Le logiciel est offert pour Windows seulement. Sous Linux, installe le site comme une application : dans Chrome ou Edge, clique sur l’icône d’installation dans la barre d’adresse.'
+                    : 'Le logiciel s’installe sur un ordinateur Windows 10 ou 11. Ouvre cette page depuis cet ordinateur.'),
+          ),
+        ),
+      const SizedBox(height: 8),
+      FilledButton.icon(
+        icon: const Icon(Icons.download),
+        label: Text(windows
+            ? 'Télécharger pour Windows'
+            : 'Télécharger le fichier Windows'),
+        onPressed: () => ouvrirLien(context, lienInstallateur),
+      ),
+      titre('Installation'),
+      const Text('1. Ouvre le fichier Installer-RepareToi.exe.\n'
+          '2. Le logiciel est récent et n’est pas encore signé : Windows peut afficher « Windows a protégé votre ordinateur ». Si tu as téléchargé le fichier à partir de cette page, clique sur « Informations complémentaires », puis « Exécuter quand même ».\n'
+          '3. Suis l’installation. Les mises à jour te seront ensuite proposées dans le logiciel.'),
+      titre('Bon à savoir'),
+      const Text(
+          '• Version bêta : certaines fonctions sont encore à l’essai. Sauvegarde tes fichiers avant une réparation.\n'
+          '• Pour le désinstaller : Paramètres de Windows, puis Applications.\n'
+          '• Ton antivirus demeure activé : ne le désactive pas pour installer le logiciel.'),
+      TextButton(
+          onPressed: () => aller(context, const Confidentialite()),
+          child: const Text('Politique de confidentialité')),
+    ]);
+  }
 }
 
 class Membres extends StatelessWidget {
