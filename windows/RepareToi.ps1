@@ -18,7 +18,7 @@ try {
 } catch { }
 
 # Numéro de version : à augmenter à chaque mise à jour (002, 003...).
-$build = 27
+$build = 28
 $version = 'Beta-Build-{0:D3}' -f $build
 $site = 'https://reparetoi.netlify.app/'
 $dossier = $PSScriptRoot
@@ -145,6 +145,7 @@ function Executer($titre, $commande, [switch]$Admin, $encodage) {
 # ---------- Nouveautés ----------
 # Une ligne par version, la plus récente en haut. À compléter à chaque mise à jour.
 $nouveautes = @(
+    @(28, 'Solutions : recherche par mot et bouton « Ça n''a pas réglé mon problème ».'),
     @(27, 'Statistique d''utilisation anonyme, envoyée seulement si tu acceptes.'),
     @(26, 'Correction : la mise à jour n''est plus bloquée par le fichier du logo.'),
     @(25, 'Les boutons arrière et avant de la souris fonctionnent (aussi Alt + flèche gauche ou droite).'),
@@ -384,11 +385,11 @@ function Bouton($t, $action, $parent = $zone, $largeur = 420) {
 $script:historique = New-Object Collections.ArrayList
 $script:position = -1
 function NoterPage($action) {
-    $vue = [pscustomobject]@{ action = $action; categorie = $script:categorie; lecon = $script:lecon; inscription = $script:inscription }
+    $vue = [pscustomobject]@{ action = $action; categorie = $script:categorie; lecon = $script:lecon; inscription = $script:inscription; recherche = $script:recherche }
     if ($script:position -ge 0) {
         $ici = $script:historique[$script:position]
         # Actualiser la page affichée n'ajoute rien à l'historique.
-        if ([object]::ReferenceEquals($ici.action, $action) -and $ici.categorie -eq $vue.categorie -and $ici.lecon -eq $vue.lecon -and $ici.inscription -eq $vue.inscription) { return }
+        if ([object]::ReferenceEquals($ici.action, $action) -and $ici.categorie -eq $vue.categorie -and $ici.lecon -eq $vue.lecon -and $ici.inscription -eq $vue.inscription -and $ici.recherche -eq $vue.recherche) { return }
     }
     while ($script:historique.Count -gt $script:position + 1) { $script:historique.RemoveAt($script:historique.Count - 1) }
     [void]$script:historique.Add($vue)
@@ -403,6 +404,7 @@ function Naviguer($sens) {
     $script:categorie = $vue.categorie
     $script:lecon = $vue.lecon
     $script:inscription = $vue.inscription
+    $script:recherche = $vue.recherche
     Page $vue.action -DeLHistorique
 }
 
@@ -1677,32 +1679,165 @@ function FichesDe($categorie) {
     else { @($fichesBase.$categorie) }
 }
 
+# ---------- « Ça n'a pas réglé mon problème » ----------
+# La question part sur le site (comme « Demander une solution »), avec le titre de la fiche.
+function EnvoyerPasRegle($titreFiche, $details) {
+    $titre = "Pas réglé : $titreFiche"
+    if ($titre.Length -gt 150) { $titre = $titre.Substring(0, 150) }
+    $details = "$details".Trim()
+    if ($details.Length -gt 1500) { $details = $details.Substring(0, 1500) }
+    $corps = @{ titre = $titre; details = $details; date = (Get-Date -Format 'yyyy-MM-dd'); statut = 'En attente' } | ConvertTo-Json
+    [void](Invoke-RestMethod -Method Post -Uri "$base/questions/$($script:session.uid).json?auth=$($script:session.jeton)" -Body ([Text.Encoding]::UTF8.GetBytes($corps)) -ContentType 'application/json; charset=utf-8' -TimeoutSec 20)
+    # Avis à l'équipe par courriel. La question est déjà enregistrée même si ceci échoue.
+    try { [void](Invoke-WebRequest -Method Post -Uri ($site + '__forms.html') -Body @{ 'form-name' = 'rapport'; ticket = 'Nouvelle question'; technicien = ''; client = ''; rapport = "$titre`n`n$details" } -UseBasicParsing -TimeoutSec 20) } catch { NoterErreur 'Avis par courriel' $_ }
+}
+
+function PasRegle($titreFiche) {
+    if (-not (SessionValide)) {
+        Message 'Pour envoyer ta question et recevoir la réponse, connecte-toi à ton compte (ou crée-le, c''est gratuit).'
+        Page $pageCompte
+        return
+    }
+    $d = New-Object Windows.Forms.Form
+    $d.Text = 'RépareToi'
+    $d.ClientSize = New-Object Drawing.Size(520, 300)
+    $d.StartPosition = 'CenterParent'
+    $d.FormBorderStyle = 'FixedDialog'
+    $d.MaximizeBox = $false
+    $d.MinimizeBox = $false
+    $d.BackColor = Couleur '#F4F6FA'
+    $intro = New-Object Windows.Forms.Label
+    $intro.UseMnemonic = $false
+    $intro.Text = "$titreFiche`nQu'as-tu essayé, et qu'est-ce qui se passe encore ? N'écris aucun mot de passe."
+    $intro.Font = Police 10
+    $intro.SetBounds(16, 14, 488, 68)
+    $champ = New-Object Windows.Forms.TextBox
+    $champ.Multiline = $true
+    $champ.ScrollBars = 'Vertical'
+    $champ.MaxLength = 1500
+    $champ.Font = Police 10
+    $champ.SetBounds(16, 88, 488, 140)
+    $ok = New-Object Windows.Forms.Button
+    $ok.Text = 'Envoyer'
+    $ok.DialogResult = 'OK'
+    $ok.SetBounds(284, 246, 105, 36)
+    $non = New-Object Windows.Forms.Button
+    $non.Text = 'Annuler'
+    $non.DialogResult = 'Cancel'
+    $non.SetBounds(399, 246, 105, 36)
+    $d.Controls.AddRange(@($intro, $champ, $ok, $non))
+    $d.CancelButton = $non
+    $envoyer = $d.ShowDialog($f) -eq 'OK'
+    $details = $champ.Text
+    $d.Dispose()
+    if (-not $envoyer) { return }
+    try { EnvoyerPasRegle $titreFiche $details }
+    catch {
+        NoterErreur 'Envoi d''une question' $_
+        Message 'L''envoi a échoué. Vérifie ta connexion Internet et réessaie.'
+        return
+    }
+    Message 'Question envoyée. La réponse apparaîtra sur le site et dans « Mon profil ».'
+}
+
+function Lien-Fiche($texte, $donnee, $action) {
+    $l = New-Object Windows.Forms.LinkLabel
+    $l.UseMnemonic = $false
+    $l.Text = $texte
+    $l.Tag = $donnee
+    $l.LinkColor = Couleur '#1D4ED8'
+    $l.AutoSize = $true
+    $l.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 14)
+    $l.Add_LinkClicked($action)
+    $zone.Controls.Add($l)
+}
+
+function AfficherFiche($titre, $texte, $lien = '') {
+    Texte $titre 13 '#1D4ED8' 'Bold'
+    Texte $texte 11
+    if ("$lien" -match '^https://') { Lien-Fiche 'Ouvrir le site' "$lien" { Ouvrir $this.Tag } }
+    Lien-Fiche 'Ça n''a pas réglé mon problème' "$titre" { PasRegle $this.Tag }
+}
+
+# ---------- Recherche dans les solutions ----------
+# Sans majuscules, accents ni traits d'union : « wifi » trouve « Wi-Fi ».
+function Simplifier($t) {
+    $d = "$t".ToLowerInvariant().Normalize([Text.NormalizationForm]::FormD)
+    ($d -replace '\p{Mn}', '') -replace '-', '' -replace [string][char]0x2019, "'"
+}
+# Toutes les fiches qui contiennent tous les mots ; celles dont le titre correspond d'abord.
+function ChercherFiches($demande, $fiches) {
+    $mots = @((Simplifier $demande) -split '\s+' | Where-Object { $_ })
+    if (-not $mots.Count) { return }
+    $dansTitre = @(); $ailleurs = @()
+    foreach ($x in $fiches) {
+        $titre = Simplifier $x.titre
+        $tout = "$titre $(Simplifier $x.texte)"
+        if (@($mots | Where-Object { -not $tout.Contains($_) }).Count) { continue }
+        if (@($mots | Where-Object { -not $titre.Contains($_) }).Count) { $ailleurs += $x } else { $dansTitre += $x }
+    }
+    $dansTitre + $ailleurs
+}
+
+function ChargerFichesSite {
+    try { $script:fichesSite = Invoke-RestMethod -Uri "$base/contenu/solutions.json" -TimeoutSec 8 } catch { }
+}
+function ToutesLesFiches($publiees) {
+    foreach ($x in $publiees) { if ($x) { [pscustomobject]@{ titre = $x.titre; texte = $x.solution; lien = '' } } }
+    foreach ($c in $fichesBase.PSObject.Properties.Name) { FichesDe $c }
+}
+
+$script:recherche = ''
+function LancerRecherche($texte) {
+    if (-not "$texte".Trim()) { Message 'Écris un mot à chercher, par exemple : imprimante, wifi, lent.'; return }
+    $script:recherche = "$texte".Trim()
+    Page $pageRecherche
+}
+function ChampRecherche {
+    $champ = New-Object Windows.Forms.TextBox
+    $champ.Font = Police 12
+    $champ.Width = 420
+    $champ.MaxLength = 80
+    $champ.Text = $script:recherche
+    $champ.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 8)
+    $champ.Add_KeyDown({
+        param($emetteur, $e)
+        if ($e.KeyCode -eq 'Return') { $e.SuppressKeyPress = $true; LancerRecherche $emetteur.Text }
+    })
+    $zone.Controls.Add($champ)
+    $script:champRecherche = $champ
+    Bouton 'Chercher' { LancerRecherche $script:champRecherche.Text }
+}
+
+$pageRecherche = {
+    Titre 'Recherche'
+    ChampRecherche
+    ChargerFichesSite
+    $trouvees = @(ChercherFiches $script:recherche @(ToutesLesFiches (SolutionsPubliees)))
+    Texte "$($trouvees.Count) résultat(s) pour « $($script:recherche) »" 10 '#5B6B82'
+    foreach ($x in $trouvees) { AfficherFiche $x.titre $x.texte $x.lien }
+    if (-not $trouvees.Count) {
+        Texte 'Essaie un seul mot, ou pose ta question.' 11
+        Bouton 'Poser une question sur le site' { Ouvrir ($site + '#/demander-solution') }
+    }
+    Bouton 'Retour aux solutions' { Page $pageSolutions }
+}
+
 $pageCategorie = {
     Titre $script:categorie
     Bouton 'Retour aux solutions' { Page $pageSolutions }
     Texte 'Odeur de brûlé ou batterie gonflée : arrête, et débranche seulement si c''est sans danger.' 10 '#B45309'
-    foreach ($x in (FichesDe $script:categorie)) {
-        Texte $x.titre 13 '#1D4ED8' 'Bold'
-        Texte $x.texte 11
-        if ("$($x.lien)" -match '^https://') {
-            $l = New-Object Windows.Forms.LinkLabel
-            $l.Text = 'Ouvrir le site'
-            $l.Tag = "$($x.lien)"
-            $l.LinkColor = Couleur '#1D4ED8'
-            $l.AutoSize = $true
-            $l.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 14)
-            $l.Add_LinkClicked({ Ouvrir $this.Tag })
-            $zone.Controls.Add($l)
-        }
-    }
+    foreach ($x in (FichesDe $script:categorie)) { AfficherFiche $x.titre $x.texte $x.lien }
     Bouton 'Retour aux solutions' { Page $pageSolutions }
 }
 
 $pageSolutions = {
     Titre 'Solutions'
+    $script:recherche = ''
+    ChampRecherche
     Bouton 'Actualiser' { Page $pageSolutions }
     $publiees = SolutionsPubliees
-    try { $script:fichesSite = Invoke-RestMethod -Uri "$base/contenu/solutions.json" -TimeoutSec 8 } catch { }
+    ChargerFichesSite
     Texte 'Choisis un sujet' 14 '#1D4ED8' 'Bold'
     foreach ($c in $fichesBase.PSObject.Properties.Name) {
         Bouton $c { $script:categorie = $this.Text; Page $pageCategorie }
@@ -1712,9 +1847,8 @@ $pageSolutions = {
     if (-not $publiees.Count) { Texte 'Aucune solution publiée pour le moment.' 10 '#5B6B82' }
     $vues = VuesConnues
     foreach ($x in $publiees) {
-        if ($null -ne $vues -and $vues -notcontains $x.cle) { Texte "NOUVEAU  -  $($x.titre)" 12 '#B45309' 'Bold' }
-        else { Texte $x.titre 12 '#1F2937' 'Bold' }
-        Texte $x.solution 11
+        $titre = if ($null -ne $vues -and $vues -notcontains $x.cle) { "NOUVEAU  -  $($x.titre)" } else { $x.titre }
+        AfficherFiche $titre $x.solution
     }
     NoterVues @($publiees | ForEach-Object { $_.cle })
     Bouton 'Poser une question sur le site' { Ouvrir ($site + '#/demander-solution') }
